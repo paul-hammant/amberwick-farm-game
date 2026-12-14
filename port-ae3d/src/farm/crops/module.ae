@@ -1,0 +1,229 @@
+// farm.crops: the fields' plants. A field is one instanced model of clumps,
+// thousands of them, drawn with farm.crophooks' hooks: each clump's
+// ripeness, growth and cut are its instance's data, the wind and the
+// pushers bend it on the GPU, and past 28 m a clump is a cheaper shape.
+// The clump is the original's (src/crops/meshes.js): four round stalks
+// 1.6 cm thick from a 0.26 m circle, a compact ear 12.5 cm long and 4.2 cm
+// across at the top, two leaf blades at the foot.
+
+import std.mem
+import ae3d.core
+import ae3d.engine
+import ae3d.lithooks
+import ae3d.lithooks (LitHooks)
+import ae3d.shaderlib (vec3)
+import farm.crophooks
+import farm.cropspirv
+import farm.land
+
+extern calloc(count: int, size: int) -> ptr
+extern free(p: ptr)
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern sqrt(x: float) -> float
+
+const GOLDEN_ODDS = 400        // one clump in 400 is a golden ear
+
+var g_seed = 777
+
+rand() -> float {
+    g_seed = (g_seed * 1103515245 + 12345) & 2147483647
+    return (g_seed as float) / 2147483648.0
+}
+
+// ── The clump ──────────────────────────────────────────────────────────
+
+// A strip up from (x0, z0) at y0 to y1, leaning by (lx, lz) at its top as
+// the square of the way up, `rows` segments, w0 wide at the foot and w1 at
+// the top, its face across (fx, fz); its normal the face's tipped up.
+strip(mesh: ptr, x0: float, z0: float, lx: float, lz: float, y0: float, y1: float, w0: float, w1: float,
+      rows: int, fx: float, fz: float) {
+    base = core.mesh_vertex_count(mesh)
+    normal = core.vec3(fx * 0.7, 0.7, fz * 0.7)
+    j = 0
+    while j <= rows {
+        t = (j as float) / (rows as float)
+        y = y0 + (y1 - y0) * t
+        w = (w0 + (w1 - w0) * t) * 0.5
+        cx = x0 + lx * t * t
+        cz = z0 + lz * t * t
+        core.mesh_push_vertex(mesh, core.vec3(cx - fz * w, y, cz + fx * w), 0.0, t, normal)
+        core.mesh_push_vertex(mesh, core.vec3(cx + fz * w, y, cz - fx * w), 1.0, t, normal)
+        j = j + 1
+    }
+    j = 0
+    while j < rows {
+        a = base + j * 2
+        core.mesh_push_triangle(mesh, a, a + 1, a + 3)
+        core.mesh_push_triangle(mesh, a, a + 3, a + 2)
+        j = j + 1
+    }
+}
+
+// An ear: two crossed lens-shaped strips from y0 to y1 at (x, z), widest a
+// third of the way up, with a thin awn above it.
+ear(mesh: ptr, x: float, z: float, y0: float, y1: float, wide: float, turn: float, awn: float) {
+    k = 0
+    while k < 2 {
+        a = turn + (k as float) * 1.5708
+        fx = cos(a)
+        fz = sin(a)
+        base = core.mesh_vertex_count(mesh)
+        normal = core.vec3(fx * 0.6, 0.8, fz * 0.6)
+        j = 0
+        while j <= 4 {
+            t = (j as float) / 4.0
+            w = wide * 0.5 * sin(3.1416 * (0.15 + 0.85 * t)) + 0.004
+            y = y0 + (y1 - y0) * t
+            core.mesh_push_vertex(mesh, core.vec3(x - fz * w, y, z + fx * w), 0.0, 0.9 + 0.1 * t, normal)
+            core.mesh_push_vertex(mesh, core.vec3(x + fz * w, y, z - fx * w), 1.0, 0.9 + 0.1 * t, normal)
+            j = j + 1
+        }
+        j = 0
+        while j < 4 {
+            b = base + j * 2
+            core.mesh_push_triangle(mesh, b, b + 1, b + 3)
+            core.mesh_push_triangle(mesh, b, b + 3, b + 2)
+            j = j + 1
+        }
+        k = k + 1
+    }
+    if awn > 0.0 { strip(mesh, x, z, 0.0, 0.0, y1 - 0.01, y1 + awn, 0.006, 0.002, 1, cos(turn), sin(turn)) }
+}
+
+// The near clump: `stalks` stalks, `height` tall, an ear on each.
+clump_mesh(height: float, stalks: int, ear_len: float, ear_w: float, awn: float, leaves: bool, rows: int) -> ptr {
+    mesh = core.mesh_create()
+    s = 0
+    while s < stalks {
+        a = (s as float) / (stalks as float) * 6.2832 + (rand() - 0.5) * 0.85
+        r = 0.03 + rand() * 0.13
+        x0 = cos(a) * r
+        z0 = sin(a) * r
+        lean = 0.04 + rand() * 0.10
+        lx = cos(a) * lean
+        lz = sin(a) * lean
+        tall = height * (0.90 + rand() * 0.10)
+        top = tall - ear_len
+        turn = rand() * 3.1416
+        // a round stalk: two strips crossed
+        strip(mesh, x0, z0, lx * (top / tall), lz * (top / tall), 0.0, top, 0.018, 0.014, rows, cos(turn), sin(turn))
+        strip(mesh, x0, z0, lx * (top / tall), lz * (top / tall), 0.0, top, 0.018, 0.014, rows, cos(turn + 1.5708), sin(turn + 1.5708))
+        ear(mesh, x0 + lx, z0 + lz, top, tall, ear_w, turn, awn)
+        s = s + 1
+    }
+    if leaves {
+        k = 0
+        while k < 2 {
+            a = rand() * 6.2832
+            strip(mesh, 0.0, 0.0, cos(a) * 0.28, sin(a) * 0.28, 0.0, height * 0.42, 0.035, 0.006, 3, 0.0 - sin(a), cos(a))
+            k = k + 1
+        }
+    }
+    return mesh
+}
+
+// ── A field ────────────────────────────────────────────────────────────
+
+struct Field {
+    model: ptr          // *Model, instanced clumps
+    hooks: ptr          // *LitHooks
+    count: int
+    feet: ptr           // float[count * 2]: each clump's x and z
+    data: ptr           // float[count * 4]: each clump's ripeness, growth, cut, spare
+    x0: float
+    z0: float
+    x1: float
+    z1: float
+    height: float
+}
+
+foot_x(f: *Field, k: int) -> float { return (f.feet as float[])[k * 2] }
+foot_z(f: *Field, k: int) -> float { return (f.feet as float[])[k * 2 + 1] }
+ripeness(f: *Field, k: int) -> float { return (f.data as float[])[k * 4] }
+growth(f: *Field, k: int) -> float { return (f.data as float[])[k * 4 + 1] }
+cut(f: *Field, k: int) -> float { return (f.data as float[])[k * 4 + 2] }
+golden(f: *Field, k: int) -> bool { return ripeness(f, k) > 1.5 }
+
+// Clump k's numbers, kept and sent: only its range goes to the device
+// (docs/instance-uploads.md).
+set_clump(f: *Field, k: int, ripe: float, grown: float, cut_now: float) {
+    d = f.data as float[]
+    d[k * 4] = ripe
+    d[k * 4 + 1] = grown
+    d[k * 4 + 2] = cut_now
+    _ok = core.model_set_instance_data(f.model as *Model, k, ripe, grown, cut_now, 0.0)
+}
+
+// How ripe a clump at (x, z) starts: mostly gold, in broad patches.
+start_ripeness(x: float, z: float) -> float {
+    r = 0.88 + 0.10 * sin(x * 0.13 + 0.7) * cos(z * 0.11 - 0.3) + (rand() - 0.5) * 0.12
+    if r > 1.0 { return 1.0 }
+    if r < 0.0 { return 0.0 }
+    return r
+}
+
+// A field of `count` clumps of wheat over the rectangle, in rows along x
+// (the original's rowAxis), jittered, each turned and sized its own way.
+wheat_field(e: *Engine, x0: float, z0: float, x1: float, z1: float, count: int, name: string) -> *Field {
+    height = 1.15
+    m = core.model_new()
+    core.model_set_mesh(m, clump_mesh(height, 7, 0.13, 0.038, 0.07, true, 4))
+    core.model_set_name(m, name)
+    core.model_matte(m, 1.0, 1.0, 1.0)
+    core.model_set_double_sided(m, true)
+    _i = core.model_enable_instancing(m, count)
+    f = heap.new(Field)
+    f.model = m as ptr
+    f.count = count
+    f.feet = calloc(count * 2, 8)
+    f.data = calloc(count * 4, 8)
+    f.x0 = x0
+    f.z0 = z0
+    f.x1 = x1
+    f.z1 = z1
+    f.height = height
+    w = x1 - x0
+    d = z1 - z0
+    // rows across z, clumps along x: the original's 0.55 m along a row and
+    // 0.75 m between rows, in proportion
+    rows = (sqrt((count as float) * d / w * 0.55 / 0.75) + 0.5) as int
+    per = count / rows
+    feet = f.feet as float[]
+    k = 0
+    while k < count {
+        row = k / per
+        col = k % per
+        if row >= rows {
+            row = rows - 1
+            col = k - (rows - 1) * per
+        }
+        x = x0 + 0.4 + ((col as float) + 0.5 + (rand() - 0.5) * 0.7) / (per as float) * (w - 0.8)
+        z = z0 + 0.4 + ((row as float) + 0.5 + (rand() - 0.5) * 0.56) / (rows as float) * (d - 0.8)
+        size = 0.88 + rand() * 0.24
+        turn = core.quat_from_euler(0.0, rand() * 6.283, 0.0)
+        core.model_set_instance_transform(m, k, core.vec3(x, land.ground_at(x, z), z), core.vec3(size, size, size), turn)
+        feet[k * 2] = x
+        feet[k * 2 + 1] = z
+        ripe = start_ripeness(x, z)
+        if (rand() * (GOLDEN_ODDS as float)) < 1.0 { ripe = 2.0 }
+        set_clump(f, k, ripe, 1.0, 0.0)
+        k = k + 1
+    }
+    // the cheaper shapes: three stalks and a plain ear past 28 m, two past 70
+    lods = core.env_int("AMBERWICK_CROP_LODS", 1) != 0
+    if lods { _l1 = core.model_add_instance_lod(m, clump_mesh(height, 4, 0.13, 0.05, 0.0, false, 2), 28.0) }
+    if lods { _l2 = core.model_add_instance_lod(m, clump_mesh(height, 3, 0.15, 0.07, 0.0, false, 1), 70.0) }
+    h = crophooks.crop(name, height,
+                       vec3(0.30, 0.48, 0.12),         // green shoots
+                       vec3(0.72, 0.40, 0.09),         // deep gold
+                       vec3(0.09, 0.055, 0.02),        // the dark foot
+                       vec3(0.9, 0.62, 0.25), core.env_float("AMBERWICK_SHEEN", 0.12),    // the gust's sheen
+                       vec3(0.8, 0.5, 0.12))           // a golden ear's glow
+    f.hooks = h as ptr
+    if core.env_int("AMBERWICK_CROP_HOOKS", 1) != 0 { lithooks.attach(m, h, cropspirv.crop()) { } }
+    if !core.model_has_lit_hooks(m) { println("amberwick: the crop hooks were refused; the wheat stands still") }
+    if core.env_int("AMBERWICK_CROP_SHADOWS", 1) == 0 { core.model_set_casts_shadow(m, false) }
+    engine.engine_add_model(e, m)
+    return f
+}

@@ -50,6 +50,32 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
   These go in with the phases that bring them to life (7 to 9) or in a
   set-dressing pass before phase 10.
 
+## Phase 3: the wheat (done)
+
+- `farm.crophooks`: the crops' lit hooks (after the original's crop shader by
+  way of ae3d's examples/lib/wheat): the clump bent from its foot by the
+  world's wind (`HookVertex.wind`), a gust's crest rolling across the field
+  with a warm sheen on the heads, and away from the world's pushers; coloured
+  by ripeness (green shoots to deep gold), dark at the foot, a tone of each
+  clump's own, a stubble when cut, and a golden ear (1 in 400) gold and
+  glowing. Instance data: x ripeness (2 = golden), y growth, z cut.
+- `src/cropspirv_gen.ae` writes `farm.cropspirv`, the Vulkan SPIR-V. Run it
+  after changing the hooks.
+- `farm.crops`: the home field, 7,200 clumps on the original's rows (0.55 m
+  along, 0.75 m between, jittered); the near clump seven stalks with ears,
+  awns and two leaves; cheaper shapes past 28 m and 70 m (instance LODs).
+  The ground under a field is dry straw (the original's floor sheet).
+- The player's pusher parts the wheat; it stands again over 1.5 s.
+- Frame rate (1280x720, field in view): Vulkan 120 fps (vsync cap; shadows
+  3.5 ms, scene 3.2 ms); OpenGL 57 fps (CPU 20 ms, see ENGINE_GAPS.md 3).
+- ENGINE_GAPS.md 1: the engine's `pushed_lean_at` took the field from 112 to
+  16 fps; the sum is inline in the hook.
+- Shots: shots/p3-field, p3-wide, p3-inside (-vk and -gl).
+- Debug switches: AMBERWICK_SKIP=crops,yard,lanes; AMBERWICK_CROP_HOOKS=0,
+  AMBERWICK_CROP_LODS=0, AMBERWICK_CROP_SHADOWS=0, AMBERWICK_SHEEN.
+- Not yet: the other five crops (phase 5 with buying fields).
+
 ## Next
 
-Phase 3: the home field's wheat (lit hooks, per-instance data, wind, pushers).
+Phase 4: the core loop (farmer, scythe view-model, cone cut, grain bits,
+gather into the sack, sell at the trailer, money HUD, regrowth, sounds).

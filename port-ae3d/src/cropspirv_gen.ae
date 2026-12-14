@@ -1,0 +1,17 @@
+// Writes src/farm/cropspirv: the Vulkan SPIR-V of the lit shaders with
+// farm.crophooks' hooks in (ae3d.quotegen's add_lit). Run from the port's
+// root after farm.crophooks changes; the engine refuses SPIR-V made from
+// other hooks, and says so.
+//
+//     ae build src/cropspirv_gen.ae -o build/cropspirv_gen && ./build/cropspirv_gen
+
+import std.os
+import ae3d.quotegen
+import ae3d.shaderlib (vec3, splat3)
+import farm.crophooks
+
+main() {
+    g = quotegen.begin("src/farm/cropspirv/module.ae", "farm.crophooks")
+    quotegen.add_lit(g, "crop", crophooks.crop("crop", 1.0, splat3(0.0), splat3(0.0), splat3(0.0), splat3(0.0), 0.0, splat3(0.0)))
+    os.exit(quotegen.finish(g))
+}

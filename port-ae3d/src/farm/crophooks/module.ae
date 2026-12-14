@@ -1,0 +1,132 @@
+// farm.crophooks: the crops' hooks in the scene's lit shaders (ae3d.lithooks,
+// docs/lit-hooks.md), after the original's crop shader (src/crops/shader.js)
+// by way of ae3d's examples/lib/wheat. One shape for every cut crop: each
+// field makes its own hooks with its own colours and height, and all of
+// them draw with the one SPIR-V farm.cropspirv holds (the hash is the
+// hooks' shape, not their values). After a change here run the generator:
+//
+//     ae build src/cropspirv_gen.ae -o build/cropspirv_gen && ./build/cropspirv_gen
+//
+// Each clump's instance data (HookVertex.data):
+//   x  ripeness, 0 green to 1 gold; 2 is a golden ear (1 in 400), gold and glowing
+//   y  growth, 0 a shoot a fifth of its height to 1 full height
+//   z  cut, 1 a stubble a sixth of its height
+// The vertex hook hands the surface hook (HookSurface.data) the ripeness,
+// how far up the stalk, the gust's crest, and the cut plus half a tone of
+// the clump's own (w: 0..0.5 standing, 1..1.5 cut).
+// The wind is the world's (engine_set_wind): HookVertex.wind and .time.
+
+import ae3d.gpu
+import ae3d.lithooks
+import ae3d.lithooks (LitHooks, WorldPushers)
+import ae3d.shaders.lit (HookVertex, HookSurface)
+import ae3d.shaderlib (vec2, vec3, vec4, Texture, texture, rgb, xz, dot_v2, splat3, clamp, smoothstep, sin, fract,
+                       mix, mix_v3, max, min, step, abs, length_v2)
+
+exports (crop, gust_crest, clump_hash)
+
+// A gust's crest at the ground's point `p`: 0 to 1, a band rolling down the
+// wind `dir` at about 6 m/s.
+@quotable
+gust_crest(p: vec2, dir: vec2, time: float) -> float {
+    phase = dot_v2(p, dir) * 0.165 - time * 0.95
+    return smoothstep(0.10, 0.95, sin(phase))
+}
+
+// A number 0 to 1 of a clump's own, from where its foot is.
+@quotable
+clump_hash(p: vec2) -> float {
+    return fract(sin(dot_v2(p, vec2(21.7, 91.3)) + 3.1) * 43758.5453)
+}
+
+// A crop's hooks. `height`, a clump's in metres; `shoot`, `gold`: unripe
+// and ripe; `foot`, the stalk's colour at the ground; `sheen`, the gust's
+// crest on the heads and `glow`, how much; `golden`, a golden ear's light.
+crop(name: string, height: float, shoot: vec3, gold: vec3, foot: vec3, sheen: vec3, glow: float, golden: vec3) -> *LitHooks {
+    push = lithooks.world_pushers()
+    return lithooks.hooks(name) {
+        vertex() quote | v: HookVertex | {
+            ripe = v.data.x
+            cut = v.data.z
+            tall = mix(0.22, 1.0, clamp(v.data.y, 0.0, 1.0)) * mix(1.0, 0.17, cut)
+            up = clamp(v.local.y / height, 0.0, 1.0)
+            foot_at = xz(v.origin)
+            dir = vec2(v.wind.x, v.wind.y)
+            strength = clamp(v.wind.z / 8.0, 0.0, 2.0)
+            gusts = v.wind.w
+            crest = gust_crest(foot_at, dir, v.time)
+            swell = sin(foot_at.x * 0.12 - foot_at.y * 0.25 - v.time * 0.40)
+            sway = sin(v.time * 1.7 + clump_hash(foot_at) * 6.2831 + foot_at.x * 0.06 + foot_at.y * 0.045)
+            calm = strength * 0.30 + sway * 0.07 * (0.45 + strength)
+            lean = calm * (1.0 + crest * 1.45) + (crest * 0.30 + swell * 0.20) * gusts * (0.34 + strength)
+            // The pushers, read straight from the captured struct: the same
+            // sum as ae3d.shaders.lit's pushed_lean_at, written inline,
+            // because handing it the two vec4[32] arrays copies them for
+            // every vertex (ENGINE_GAPS.md).
+            then = 0
+            if v.time != push.clock.x && v.time == push.clock.y {
+                then = 1
+            }
+            pushed = vec2(0.0, 0.0)
+            most = 0.0
+            i = 0
+            while i < 32 {
+                if i >= push.count {
+                    break
+                }
+                a = push.at[i]
+                m = push.motion[i]
+                cx = a.x
+                cz = a.z
+                force = m.x
+                if then != 0 {
+                    cx = m.z
+                    cz = m.w
+                    force = m.y
+                }
+                d = vec2(v.origin.x - cx, v.origin.z - cz)
+                r = length_v2(d)
+                reach = max(a.w, 0.01)
+                gap = abs(v.origin.y - a.y)
+                if r < reach && force > 0.0 && gap < reach * 2.0 {
+                    f = 1.0 - r / reach
+                    press = f * f * force * clamp(2.0 - gap / reach, 0.0, 1.0)
+                    pushed = pushed + d * (press / max(r, 0.0001))
+                    most = max(most, press)
+                }
+                i = i + 1
+            }
+            size = length_v2(pushed)
+            if size > most && size > 0.0 {
+                pushed = pushed * (most / size)
+            }
+            bend = dir * lean + pushed * 0.9
+            shift = bend * (up * up * height * tall)
+            sink = dot_v2(shift, shift) * 0.5 / max(height * tall, 0.01)
+            low = v.origin.y + (v.position.y - v.origin.y) * tall
+            moved = vec3(v.position.x + shift.x, low - sink, v.position.z + shift.y)
+            return HookVertex { position: moved, normal: v.normal, uv: v.uv, colour: v.colour, paint: v.paint,
+                                local: v.local, origin: v.origin, extras: v.extras, eye: v.eye, time: v.time,
+                                wind: v.wind, data: vec4(vec3(ripe, up, crest), cut + 0.49 * clump_hash(foot_at + vec2(7.0, 3.0))) }
+        }
+        surface() quote | s: HookSurface | {
+            shine_gold = step(1.5, s.data.x)
+            ripe = clamp(s.data.x, 0.0, 1.0)
+            up = clamp(s.data.y, 0.0, 1.0)
+            crest = clamp(s.data.z, 0.0, 1.0)
+            cut = step(0.75, s.data.w)
+            own = (s.data.w - cut) * 2.0
+            head = smoothstep(0.80, 0.90, up) * (1.0 - cut)
+            ramp = smoothstep(0.0, 0.85, up)
+            grown = mix_v3(shoot, gold, ripe) * (0.78 + 0.44 * own)
+            stalk = mix_v3(foot, grown, 0.15 + 0.85 * ramp * ramp)
+            tone = mix_v3(stalk, grown * 1.12, head)
+            tone = mix_v3(tone, vec3(0.62, 0.52, 0.30), cut * 0.8)
+            tone = mix_v3(tone, vec3(1.0, 0.78, 0.25), shine_gold * head)
+            shine = sheen * (crest * head * glow * ripe) + golden * (shine_gold * head)
+            return HookSurface { albedo: tone, normal: s.normal, rough: 0.8, metal: 0.0, emissive: s.emissive + shine,
+                                 alpha: s.alpha, position: s.position, uv: s.uv, colour: s.colour, eye: s.eye,
+                                 time: s.time, data: s.data }
+        }
+    }
+}

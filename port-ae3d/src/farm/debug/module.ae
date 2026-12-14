@@ -35,3 +35,11 @@ weather() -> string {
     if w == null { return "clear" }
     return w
 }
+
+// AMBERWICK_SKIP=crops,yard,lanes: leave parts of the world out, to measure
+// what each costs.
+skipped(part: string) -> bool {
+    s = os.getenv("AMBERWICK_SKIP")
+    if s == null { return false }
+    return string.contains(s, part) == 1
+}

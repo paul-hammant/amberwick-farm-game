@@ -19,7 +19,7 @@ lane(e: *Engine, r: *Ribbon) {
 }
 
 lanes(e: *Engine) {
-    // A: the yard's east mouth, past the home field, to the sunflowers
+    // A: the yard's east mouth, along the home field's north edge, to the sunflowers
     lane(e, ribbons.ribbon(0.62) {
         ribbon_ground(ground, null)
         ribbon_tracks(1.5)
@@ -27,8 +27,10 @@ lanes(e: *Engine) {
         ribbon_feather(0.6)
         ribbon_ends(3.0)
         ribbon_point(28.0, 14.0)
-        ribbon_point(44.0, 20.0)
-        ribbon_point(70.0, 24.0)
+        ribbon_point(31.5, 11.0)
+        ribbon_point(36.0, 5.5)
+        ribbon_point(62.0, 4.8)
+        ribbon_point(90.0, 5.2)
         ribbon_point(96.0, 4.0)
         ribbon_point(110.0, 0.0 - 8.0)
     })
