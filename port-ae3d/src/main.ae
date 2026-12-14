@@ -1,57 +1,111 @@
-// Amberwick Farm on ae3d: phase 1, the skeleton. A golden-hour valley
-// floor, the sky by the hour, a sun, haze, and a fly camera.
+// Amberwick Farm on ae3d. A harvest farm in a wide valley at golden hour.
 //
 //     ae build src/main.ae -o build/amberwick
 //     AE3D_ROOT=ext/ae3d ./build/amberwick
 //
-// Debug start (the original's #all): AMBERWICK_ALL=1, AMBERWICK_HOUR=17.5,
-// AMBERWICK_POS=x,y,z, AMBERWICK_LOOK=x,y,z.
+// Debug start: see farm.debug (AMBERWICK_ALL, _POS, _LOOK, _HOUR, _WEATHER).
 
 import ae3d.core
 import ae3d.engine
-import ae3d.loader
+import ae3d.physics
 import ae3d.skypalette
+import farm.land
+import farm.debug
+import farm.yard
+import farm.lanes
+import ae3d.ribbons
 
 struct Farm {
     palette: ptr        // *Palette
+    land: ptr           // *Land
+    yard: ptr           // *Yard
+    hour: float
 }
 
 var g_farm: ptr = null
 
+// The valley's day: the original's golden hour is the default look, a low
+// warm sun under a blue sky that goes to peach and gold haze at the horizon.
+day_palette() -> *Palette {
+    return skypalette.palette() {
+        key(6.5) {
+            sun(1.0, 0.70, 0.50, 0.9)
+            tint(0.98, 0.70, 0.60, 0.20)
+            fog(0.92, 0.78, 0.70)
+            fog_range(90.0, 1300.0)
+            look(1.04, 0.98, 0.94, 1.05, 1.0)
+        }
+        key(12.0) {
+            sun(1.0, 0.97, 0.90, 1.0)
+            fog(0.80, 0.86, 0.92)
+            fog_range(200.0, 2000.0)
+            look(1.0, 1.0, 1.0, 1.08, 1.03)
+        }
+        key(16.0) {
+            sun(1.0, 0.82, 0.60, 1.1)
+            tint(1.0, 0.86, 0.62, 0.06)
+            fog(0.93, 0.85, 0.70)
+            fog_range(170.0, 1900.0)
+            look(1.05, 1.0, 0.92, 1.02, 1.03)
+        }
+        key(19.0) {
+            sun(1.0, 0.55, 0.30, 1.1)
+            tint(1.0, 0.60, 0.40, 0.25)
+            fog(0.95, 0.66, 0.48)
+            fog_range(90.0, 1100.0)
+            look(1.08, 0.96, 0.88, 1.1, 1.05)
+        }
+        key(22.5) {
+            sun(0.55, 0.65, 1.0, 1.0)
+            ambient(0.25, 0.30, 0.55, 0.006)
+            fog(0.10, 0.13, 0.22)
+            fog_range(60.0, 700.0)
+            look(0.92, 0.96, 1.08, 0.85, 1.0)
+        }
+    }
+}
+
 start(state: ptr, go: *GameObject) {
     e = engine.of(go)
     f = g_farm as *Farm
-    ground = loader.plane(2, 1200.0)
-    core.model_set_position(ground, 0.0 - 600.0, 0.0, 0.0 - 600.0)
-    core.model_matte(ground, 0.36, 0.44, 0.20)
-    engine.engine_add_model(e, ground)
+    f.land = land.land(e) as ptr
+    f.yard = yard.yard(e) as ptr
+    lanes.lanes(e)
 
-    hour = core.env_float("AMBERWICK_HOUR", 17.5)
-    p = skypalette.preset_golden()
-    skypalette.palette_set_clock(p, hour, 0.0)
-    skypalette.palette_apply(p, e, hour)
+    p = day_palette()
+    skypalette.palette_apply(p, e, f.hour)
     f.palette = p as ptr
 
     cam = engine.engine_camera(e)
     core.camera_set_fov(cam, 70.0)
     core.camera_set_far(cam, 3000.0)
-    core.camera_set_position(cam, core.vec3(0.0, 1.7, 20.0))
-    core.camera_look_at(cam, core.vec3(0.0, 1.5, 0.0))
+    at = debug.env_vec3("AMBERWICK_POS", core.vec3(0.0, 1.7, 18.0))
+    look = debug.env_vec3("AMBERWICK_LOOK", core.vec3(14.0, 2.0, 0.0 - 11.0))
+    core.camera_set_position(cam, at)
+    core.camera_look_at(cam, look)
 }
 
 update(state: ptr, go: *GameObject, delta: float) {
     f = g_farm as *Farm
     if f.palette == null { return }
-    skypalette.palette_step(f.palette as *Palette, engine.of(go), delta)
+    ribbons.ribbons_advance(delta)
+    skypalette.palette_apply(f.palette as *Palette, engine.of(go), f.hour)
 }
 
 main() {
-    f = Farm { palette: null }
+    f = Farm { palette: null, land: null, yard: null, hour: core.env_float("AMBERWICK_HOUR", 15.5) }
     g_farm = (&f) as ptr
     e = engine.engine_new()
     engine.engine_set_size(e, 1280, 720)
     engine.engine_set_title(e, "Amberwick Farm")
-    engine.engine_set_fog(e, core.fog_distance(80.0, 1400.0, core.vec3(0.95, 0.80, 0.58), 1.0))
+    physics.attach(e)
+    engine.engine_set_time_of_day(e, f.hour)
+    engine.engine_set_fog(e, core.fog_distance(170.0, 1900.0, core.vec3(0.93, 0.85, 0.70), 1.0))
+    engine.engine_set_fog_height(e, 0.0, 0.015, 0.45)
+    engine.engine_set_wind(e, 0.8, 0.6, 4.0, 0.6)
+    engine.engine_set_clouds(e, 0.35, 1.0)
+    engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.35)
+    engine.engine_set_exposure(e, core.env_float("AMBERWICK_EXPOSURE", 0.6))
     engine.engine_set_camera_input(e, true)
     game = engine.object(e, "Farm", null)
     engine.script(game, "farm", null, start, update)

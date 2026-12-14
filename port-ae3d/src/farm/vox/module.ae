@@ -1,0 +1,214 @@
+// farm.vox: the chunky voxel style, made in code. The original merged every
+// static prop into one mesh of little boxes, each with a colour jittered a
+// few percent so a wall reads as built rather than flat. Here a model is
+// one instanced cube and one instanced cylinder: each box an instance with
+// its own transform and colour, one draw each, on Vulkan and OpenGL alike.
+//
+//     barn = vox.model(e, "Barn") {
+//         box(14.0, 0.0, -11.0, 16.0, 4.0, 12.0, 0xa8342a)     // x, base y, z, w, h, d, colour
+//         box_turned(x, y, z, w, h, d, 0x7d251e, 1.45)         // turned about y
+//         box_rot(x, cy, z, w, h, d, 0x6b4a3a, rx, ry, rz)     // centred, any turn
+//         cyl(x, y, z, r, h, 0x9a958a)                         // upright, base y
+//         cyl_x(x, y, z, r, length, 0xc9b070)                  // lying along x (or cyl_z)
+//         jitter(0.05)                                         // the colour spread from here
+//     }
+
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.loader
+
+extern pow(x: float, y: float) -> float
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+
+const KIND_CUBE = 0
+const KIND_CYL = 1
+
+struct VoxPart {
+    kind: int
+    x: float
+    y: float
+    z: float
+    sx: float
+    sy: float
+    sz: float
+    q: Quat
+    r: float
+    g: float
+    b: float
+}
+
+struct VoxBoxes {
+    parts: ptr          // list of *VoxPart
+    jitter: float
+}
+
+struct VoxModel {
+    cubes: ptr          // *Model, or null
+    cyls: ptr           // *Model, or null
+    count: int
+}
+
+var g_seed = 20261209
+
+rnd() -> float {
+    g_seed = (g_seed * 1103515245 + 12345) & 2147483647
+    return (g_seed as float) / 2147483648.0
+}
+
+seed(s: int) { g_seed = s }
+
+// An sRGB hex colour's channel as linear light, as three.js's Color.set did.
+channel(hex: int, shift: int) -> float {
+    v = ((hex >> shift) & 255) as float / 255.0
+    return pow(v, 2.2)
+}
+
+vox_new() -> ptr {
+    v = heap.new(VoxBoxes)
+    v.parts = list.new()
+    v.jitter = 0.10
+    return v as ptr
+}
+
+vox_free(p: ptr) {
+    v = p as *VoxBoxes
+    k = 0
+    while k < list.size(v.parts) {
+        heap.free(list.get_raw(v.parts, k) as *VoxPart)
+        k = k + 1
+    }
+    list.free(v.parts)
+    heap.free(v)
+}
+
+add(v: *VoxBoxes, kind: int, x: float, y: float, z: float, sx: float, sy: float, sz: float, q: Quat, hex: int) {
+    p = heap.new(VoxPart)
+    p.kind = kind
+    p.x = x
+    p.y = y
+    p.z = z
+    p.sx = sx
+    p.sy = sy
+    p.sz = sz
+    p.q = q
+    k = 1.0 + (rnd() - 0.5) * v.jitter
+    p.r = channel(hex, 16) * k
+    p.g = channel(hex, 8) * k
+    p.b = channel(hex, 0) * k
+    list.add_raw(v.parts, p as ptr)
+}
+
+turn_y(a: float) -> Quat { return core.quat_rotate(a, core.vec3(0.0, 1.0, 0.0)) }
+
+// Turned about x, then y, then z, as the original's boxR.
+turn_xyz(rx: float, ry: float, rz: float) -> Quat {
+    qx = core.quat_rotate(rx, core.vec3(1.0, 0.0, 0.0))
+    qy = core.quat_rotate(ry, core.vec3(0.0, 1.0, 0.0))
+    qz = core.quat_rotate(rz, core.vec3(0.0, 0.0, 1.0))
+    return core.quat_mul(qz, core.quat_mul(qy, qx))
+}
+
+// ── In the block ───────────────────────────────────────────────────────
+
+// The colour spread of the boxes after it, a share either way (0.10 by default).
+jitter(_ctx: ptr, share: float) {
+    v = _ctx as *VoxBoxes
+    v.jitter = share
+}
+
+// A box standing on y: (x, z) its middle, w by d its footprint, h tall.
+box(_ctx: ptr, x: float, y: float, z: float, w: float, h: float, d: float, hex: int) {
+    add(_ctx as *VoxBoxes, KIND_CUBE, x, y + h * 0.5, z, w, h, d, turn_y(0.0), hex)
+}
+
+// The same box turned `ry` radians about its upright axis.
+box_turned(_ctx: ptr, x: float, y: float, z: float, w: float, h: float, d: float, hex: int, ry: float) {
+    add(_ctx as *VoxBoxes, KIND_CUBE, x, y + h * 0.5, z, w, h, d, turn_y(ry), hex)
+}
+
+// A box centred on (x, y, z), turned about x, then y, then z: a roof slope.
+box_rot(_ctx: ptr, x: float, y: float, z: float, w: float, h: float, d: float, hex: int, rx: float, ry: float, rz: float) {
+    add(_ctx as *VoxBoxes, KIND_CUBE, x, y, z, w, h, d, turn_xyz(rx, ry, rz), hex)
+}
+
+// An upright cylinder standing on y, `r` round and `h` tall.
+cyl(_ctx: ptr, x: float, y: float, z: float, r: float, h: float, hex: int) {
+    // The loader's cylinder lies along x; stood up about z.
+    q = core.quat_rotate(1.5707963, core.vec3(0.0, 0.0, 1.0))
+    add(_ctx as *VoxBoxes, KIND_CYL, x, y + h * 0.5, z, h, r, r, q, hex)
+}
+
+// A cylinder lying along x, centred on (x, y, z): a hay bale, an axle.
+cyl_x(_ctx: ptr, x: float, y: float, z: float, r: float, length: float, hex: int) {
+    add(_ctx as *VoxBoxes, KIND_CYL, x, y, z, length, r, r, turn_y(0.0), hex)
+}
+
+// A cylinder lying along z, centred on (x, y, z): a wheel on a cart.
+cyl_z(_ctx: ptr, x: float, y: float, z: float, r: float, length: float, hex: int) {
+    add(_ctx as *VoxBoxes, KIND_CYL, x, y, z, length, r, r, turn_y(1.5707963), hex)
+}
+
+// A ball of boxes: a rough sphere `r` round, as the original's leafy crowns
+// and grain piles were, three crossed boxes.
+ball(_ctx: ptr, x: float, y: float, z: float, r: float, hex: int) {
+    v = _ctx as *VoxBoxes
+    add(v, KIND_CUBE, x, y, z, r * 2.0, r * 1.3, r * 1.3, turn_y(0.0), hex)
+    add(v, KIND_CUBE, x, y, z, r * 1.3, r * 2.0, r * 1.3, turn_y(0.0), hex)
+    add(v, KIND_CUBE, x, y, z, r * 1.3, r * 1.3, r * 2.0, turn_y(0.0), hex)
+}
+
+// ── Building it ────────────────────────────────────────────────────────
+
+count_kind(v: *VoxBoxes, kind: int) -> int {
+    n = 0
+    k = 0
+    while k < list.size(v.parts) {
+        p = list.get_raw(v.parts, k) as *VoxPart
+        if p.kind == kind { n = n + 1 }
+        k = k + 1
+    }
+    return n
+}
+
+instanced(e: *Engine, mesh_model: *Model, v: *VoxBoxes, kind: int, name: string) -> *Model {
+    n = count_kind(v, kind)
+    if n == 0 {
+        core.model_free(mesh_model)
+        return null
+    }
+    m = mesh_model
+    core.model_set_name(m, name)
+    core.model_matte(m, 1.0, 1.0, 1.0)
+    _ok = core.model_enable_instancing(m, n)
+    _c = core.model_enable_instance_colors(m)
+    i = 0
+    k = 0
+    while k < list.size(v.parts) {
+        p = list.get_raw(v.parts, k) as *VoxPart
+        if p.kind == kind {
+            core.model_set_instance_transform(m, i, core.vec3(p.x, p.y, p.z), core.vec3(p.sx, p.sy, p.sz), p.q)
+            core.model_set_instance_color(m, i, p.r, p.g, p.b)
+            i = i + 1
+        }
+        k = k + 1
+    }
+    engine.engine_add_model(e, m)
+    return m
+}
+
+// The boxes the block laid, as models in the engine.
+builder model(e: *Engine, name: string) with vox_new -> *VoxModel {
+    out = heap.new(VoxModel)
+    out.cubes = null
+    out.cyls = null
+    out.count = 0
+    if _builder == null { return out }
+    v = _builder as *VoxBoxes
+    out.count = list.size(v.parts)
+    out.cubes = instanced(e, loader.cube(1.0), v, KIND_CUBE, name) as ptr
+    out.cyls = instanced(e, loader.cylinder(1.0, 0.5, 10), v, KIND_CYL, "${name} round") as ptr
+    vox_free(_builder)
+    return out
+}

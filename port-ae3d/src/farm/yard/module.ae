@@ -1,0 +1,524 @@
+// farm.yard: the farmyard's buildings and props, chunky boxes in the
+// original's places and colours (src/world/buildings.js, props.js): the
+// farmhouse, the red barn, the tool shed, the farm trailer, the shop
+// stall, the well, the chicken coop and its run, the doghouse, the yard
+// lamp, hay bales, the laundry line, the yard's fence and every field's.
+
+import ae3d.core
+import ae3d.engine
+import farm.vox
+import farm.land
+
+extern sqrt(x: float) -> float
+extern atan2(y: float, x: float) -> float
+
+// The original's palettes (buildings.js C, props.js C).
+const WALL = 0xe9dcc0
+const ROOF = 0x7a5a44
+const ROOF_DARK = 0x5f4433
+const BARN = 0xa8342a
+const BARN_LIT = 0xb8402f
+const BARN_SHADE = 0x8e2b23
+const BARN_DARK = 0x7d251e
+const BARN_BASE = 0x6a2620
+const TRIM = 0xf0e6d2
+const BARN_ROOF = 0x6b4a3a
+const WOOD = 0x7a5a3a
+const WOOD_DARK = 0x66492f
+const FLOOR = 0x8a6a45
+const STONE = 0x9a958a
+const STONE_LIT = 0xb5afa3
+const STONE_DARK = 0x7a756c
+const METAL = 0x5c5c55
+const GLASS_FRAME = 0xf2ece0
+const SHED_WALL = 0x8a7355
+const SHED_BATTEN = 0x7a6448
+const SHED_BASE = 0x5f4e39
+const RAIL_TOP = 0xa08663
+const RAIL_MID = 0x8a6a45
+const POST = 0x7a6042
+const POST_FOOT = 0x5e4a33
+const PLANK_LIT = 0x8f6f4a
+const CREAM = 0xf2e7cf
+const RED = 0xc8452f
+const HAY = 0xc9b070
+const GLASS = 0x33465c
+const LAMP = 0xffe9b0
+
+struct Yard {
+    house: ptr          // *VoxModel
+    barn: ptr
+    props: ptr
+    fences: ptr
+    barn_ridge: float
+}
+
+// A run of upright battens 0.5 m apart along one wall face, two tones
+// alternating, and the dark course where the wall meets the ground.
+battens(_ctx: ptr, ax: float, az: float, bx: float, bz: float, y0: float, h: float, t1: int, t2: int, base: int) {
+    dx = bx - ax
+    dz = bz - az
+    len = sqrt(dx * dx + dz * dz)
+    n = (len / 0.5 + 0.5) as int
+    if n < 2 { n = 2 }
+    i = 0
+    while i <= n {
+        t = (i as float) / (n as float)
+        tone = t2
+        if i % 2 == 1 { tone = t1 }
+        vox.box(_ctx, ax + dx * t, y0, az + dz * t, 0.16, h, 0.16, tone)
+        i = i + 1
+    }
+    w = 0.26
+    d = 0.26
+    if dx > 0.5 || dx < 0.0 - 0.5 { w = len }
+    if dz > 0.5 || dz < 0.0 - 0.5 { d = len }
+    vox.box(_ctx, (ax + bx) * 0.5, y0 - 0.02, (az + bz) * 0.5, w, 0.34, d, base)
+}
+
+// A gable roof over w by d at (x, z), its ridge along x, `rise` above the
+// eaves at y: two slopes and a ridge board.
+gable(_ctx: ptr, x: float, y: float, z: float, w: float, d: float, rise: float, over: float, south: int, north: int, ridge: int) {
+    ang = atan2(rise, d * 0.5)
+    slope = sqrt(rise * rise + d * d * 0.25) + over
+    vox.box_rot(_ctx, x, y + rise * 0.5, z + d * 0.25, w + 1.1, 0.24, slope, south, ang, 0.0, 0.0)
+    vox.box_rot(_ctx, x, y + rise * 0.5, z - d * 0.25, w + 1.1, 0.24, slope, north, 0.0 - ang, 0.0, 0.0)
+    vox.box(_ctx, x, y + rise - 0.06, z, w + 1.2, 0.2, 0.55, ridge)
+}
+
+// A post-and-rail fence along x or z from (ax, az) to (bx, bz), with up to
+// two gaps: (at metres from the start, width), a width of 0 for none.
+fence(_ctx: ptr, ax: float, az: float, bx: float, bz: float, g1: float, w1: float, g2: float, w2: float) {
+    along_x = (bx - ax) * (bx - ax) >= (bz - az) * (bz - az)
+    len = bz - az
+    if along_x { len = bx - ax }
+    sgn = 1.0
+    if len < 0.0 {
+        sgn = 0.0 - 1.0
+        len = 0.0 - len
+    }
+    y0 = land.ground_at(ax, az)
+    y1 = land.ground_at(bx, bz)
+    if y1 < y0 { y0 = y1 }
+    s = 0.0
+    while s <= len + 0.001 {
+        gap = (w1 > 0.0 && s > g1 - w1 * 0.5 && s < g1 + w1 * 0.5) || (w2 > 0.0 && s > g2 - w2 * 0.5 && s < g2 + w2 * 0.5)
+        if !gap {
+            x = ax
+            z = az + sgn * s
+            if along_x {
+                x = ax + sgn * s
+                z = az
+            }
+            vox.box(_ctx, x, y0 - 0.1, z, 0.17, 1.35, 0.17, POST)
+            vox.box(_ctx, x, y0 - 0.12, z, 0.20, 0.30, 0.20, POST_FOOT)
+        }
+        s = s + 2.6
+    }
+    // the rails, in the stretches between the gaps
+    a1 = g1 - w1 * 0.5
+    b1 = g1 + w1 * 0.5
+    a2 = g2 - w2 * 0.5
+    b2 = g2 + w2 * 0.5
+    if w1 <= 0.0 {
+        a1 = len + 1.0
+        b1 = len + 1.0
+    }
+    if w2 <= 0.0 {
+        a2 = len + 2.0
+        b2 = len + 2.0
+    }
+    if a2 < a1 {
+        ta = a1
+        tb = b1
+        a1 = a2
+        b1 = b2
+        a2 = ta
+        b2 = tb
+    }
+    rails(_ctx, ax, az, sgn, along_x, y0, 0.0, a1)
+    rails(_ctx, ax, az, sgn, along_x, y0, b1, a2)
+    rails(_ctx, ax, az, sgn, along_x, y0, b2, len)
+}
+
+rails(_ctx: ptr, ax: float, az: float, sgn: float, along_x: bool, y0: float, s0: float, s1: float) {
+    a = s0
+    if a < 0.0 { a = 0.0 }
+    l = s1 - a
+    if l < 0.2 { return }
+    mid = a + l * 0.5
+    if along_x {
+        vox.box(_ctx, ax + sgn * mid, y0 + 0.52, az, l, 0.13, 0.1, RAIL_MID)
+        vox.box(_ctx, ax + sgn * mid, y0 + 0.78, az, l, 0.13, 0.1, RAIL_MID)
+        vox.box(_ctx, ax + sgn * mid, y0 + 1.00, az, l, 0.13, 0.1, RAIL_TOP)
+    } else {
+        vox.box(_ctx, ax, y0 + 0.52, az + sgn * mid, 0.1, 0.13, l, RAIL_MID)
+        vox.box(_ctx, ax, y0 + 0.78, az + sgn * mid, 0.1, 0.13, l, RAIL_MID)
+        vox.box(_ctx, ax, y0 + 1.00, az + sgn * mid, 0.1, 0.13, l, RAIL_TOP)
+    }
+}
+
+// A window pane just outside a wall, with its frame top and bottom.
+window(_ctx: ptr, x: float, y0: float, z: float, w: float, d: float) {
+    vox.box(_ctx, x, y0 + 1.15, z, w, 1.05, d, GLASS)
+    vox.box(_ctx, x, y0 + 1.0, z, w + 0.26, 0.2, d + 0.08, GLASS_FRAME)
+    vox.box(_ctx, x, y0 + 2.24, z, w + 0.26, 0.2, d + 0.08, GLASS_FRAME)
+}
+
+farmhouse(e: *Engine) -> *VoxModel {
+    x = 0.0 - 18.0
+    z = 0.0 - 12.0
+    w = 12.0
+    d = 9.0
+    h = 3.0
+    t = 0.5
+    y0 = land.ground_at(x, z)
+    wx0 = x - w * 0.5
+    wx1 = x + w * 0.5
+    wz0 = z - d * 0.5
+    wz1 = z + d * 0.5
+    return vox.model(e, "Farmhouse") {
+        box(x, y0 - 0.06, z, w - 0.6, 0.14, d - 0.6, FLOOR)
+        box(wx0 + t * 0.5, y0, z, t, h, d, WALL)
+        box(wx1 - t * 0.5, y0, z, t, h, d, WALL)
+        box(x, y0, wz0 + t * 0.5, w - 2.0 * t, h, t, WALL)
+        box(x - 3.45, y0, wz1 - t * 0.5, 5.1, h, t, WALL)
+        box(x + 3.45, y0, wz1 - t * 0.5, 5.1, h, t, WALL)
+        box(x, y0 + 2.35, wz1 - t * 0.5, 1.8, h - 2.35, t, WALL)
+        sx = 0 - 1
+        while sx <= 1 {
+            sz = 0 - 1
+            while sz <= 1 {
+                box(x + (sx as float) * (w * 0.5 - 0.15), y0, z + (sz as float) * (d * 0.5 - 0.15), 0.42, h + 0.1, 0.42, WOOD_DARK)
+                sz = sz + 2
+            }
+            sx = sx + 2
+        }
+        box(x, y0 + h - 0.16, wz1 - 0.06, w, 0.22, 0.2, TRIM)
+        box(x, y0 + h - 0.16, wz0 + 0.06, w, 0.22, 0.2, TRIM)
+        gable(x, y0 + h, z, w, d, 1.75, 0.7, ROOF, ROOF_DARK, ROOF_DARK)
+        // gable ends, stepped
+        side = 0 - 1
+        while side <= 1 {
+            gx = x + (side as float) * (w * 0.5 - t * 0.5)
+            box(gx, y0 + h, z, t, 0.6, d - 2.6, WALL)
+            box(gx, y0 + h + 0.6, z, t, 0.55, d - 5.2, WALL)
+            box(gx, y0 + h + 1.15, z, t, 0.5, d - 7.6, WALL)
+            side = side + 2
+        }
+        // the chimney
+        box(x - 3.4, y0 + h, z - 1.6, 1.2, 3.1, 1.2, 0x8a5a44)
+        box(x - 3.4, y0 + h + 3.1, z - 1.6, 1.5, 0.22, 1.5, STONE)
+        window(x - 3.1, y0, wz1 + 0.04, 1.3, 0.14)
+        window(x + 3.1, y0, wz1 + 0.04, 1.3, 0.14)
+        window(wx0 - 0.04, y0, z + 1.4, 0.14, 1.3)
+        window(x - 1.0, y0, wz0 - 0.04, 1.3, 0.14)
+        // inside: the bed on the west wall, the table, the stove, the lamp
+        bx = wx0 + 1.5
+        bz = z - 1.4
+        box(bx, y0 + 0.06, bz, 1.9, 0.42, 3.0, WOOD)
+        box(bx, y0 + 0.48, bz, 1.8, 0.22, 2.9, TRIM)
+        box(bx, y0 + 0.70, bz + 0.55, 1.7, 0.16, 1.7, BARN)
+        box(bx, y0 + 0.66, bz - 1.1, 1.5, 0.26, 0.6, 0xf7f2e2)
+        box(bx, y0, bz - 1.62, 1.9, 1.3, 0.16, WOOD_DARK)
+        tx = x + 2.2
+        tz = z - 1.2
+        box(tx, y0 + 0.72, tz, 1.9, 0.12, 1.1, WOOD)
+        box(tx - 0.8, y0, tz - 0.42, 0.12, 0.72, 0.12, WOOD_DARK)
+        box(tx + 0.8, y0, tz - 0.42, 0.12, 0.72, 0.12, WOOD_DARK)
+        box(tx - 0.8, y0, tz + 0.42, 0.12, 0.72, 0.12, WOOD_DARK)
+        box(tx + 0.8, y0, tz + 0.42, 0.12, 0.72, 0.12, WOOD_DARK)
+        box(tx - 1.5, y0, tz, 0.5, 0.5, 0.5, WOOD)
+        box(tx + 1.5, y0, tz, 0.5, 0.5, 0.5, WOOD)
+        stx = wx1 - 1.5
+        stz = wz0 + 1.4
+        box(stx, y0, stz, 1.3, 0.95, 1.1, METAL)
+        box(stx, y0 + 0.95, stz, 1.4, 0.12, 1.2, 0x33322e)
+        box(stx, y0 + 1.05, stz, 0.3, 2.2, 0.3, 0x33322e)
+        box(tx, y0 + 0.84, tz, 0.3, 0.34, 0.3, LAMP)
+        box(x, y0 + 0.045, z + 0.6, 5.0, 0.02, 3.4, 0x8a4a3a)
+    }
+}
+
+barn(e: *Engine) -> *VoxModel {
+    x = 14.0
+    z = 0.0 - 11.0
+    w = 16.0
+    d = 12.0
+    h = 4.0
+    t = 0.5
+    y0 = land.ground_at(x, z)
+    wx0 = x - w * 0.5
+    wx1 = x + w * 0.5
+    wz0 = z - d * 0.5
+    wz1 = z + d * 0.5
+    return vox.model(e, "Barn") {
+        box(x, y0 - 0.06, z, w - 0.6, 0.14, d - 0.6, 0x6a5340)
+        box(wx0 + t * 0.5, y0, z, t, h, d, BARN)
+        box(wx1 - t * 0.5, y0, z, t, h, d, BARN)
+        box(x, y0, wz0 + t * 0.5, w - 2.0 * t, h, t, BARN)
+        box(x - 5.25, y0, wz1 - t * 0.5, 5.5, h, t, BARN)
+        box(x + 5.25, y0, wz1 - t * 0.5, 5.5, h, t, BARN)
+        box(x, y0 + 3.5, wz1 - t * 0.5, 5.0, h - 3.5, t, BARN)
+        box(x - (w * 0.5 - 0.14), y0, z - (d * 0.5 - 0.14), 0.4, h + 0.08, 0.4, TRIM)
+        box(x + (w * 0.5 - 0.14), y0, z - (d * 0.5 - 0.14), 0.4, h + 0.08, 0.4, TRIM)
+        box(x - (w * 0.5 - 0.14), y0, z + (d * 0.5 - 0.14), 0.4, h + 0.08, 0.4, TRIM)
+        box(x + (w * 0.5 - 0.14), y0, z + (d * 0.5 - 0.14), 0.4, h + 0.08, 0.4, TRIM)
+        box(x, y0 + h - 0.3, wz1 - 0.08, w, 0.26, 0.18, TRIM)
+        box(x - 2.6, y0, wz1 - 0.1, 0.34, 3.7, 0.3, TRIM)
+        box(x + 2.6, y0, wz1 - 0.1, 0.34, 3.7, 0.3, TRIM)
+        box(x, y0 + 3.6, wz1 - 0.1, 5.6, 0.34, 0.3, TRIM)
+        // the two doors stand open, folded back against the wall
+        box_rot(x - 3.05, y0 + 1.7, wz1 + 1.15, 0.16, 3.4, 2.3, BARN_DARK, 0.0, 0.0 - 1.45, 0.0)
+        box_rot(x + 3.05, y0 + 1.7, wz1 + 1.15, 0.16, 3.4, 2.3, BARN_DARK, 0.0, 1.45, 0.0)
+        battens(wx0 - 0.04, wz0, wx0 - 0.04, wz1, y0, h - 0.1, BARN_LIT, BARN_SHADE, BARN_BASE)
+        battens(wx1 + 0.04, wz0, wx1 + 0.04, wz1, y0, h - 0.1, BARN_SHADE, BARN_LIT, BARN_BASE)
+        battens(wx0, wz0 - 0.04, wx1, wz0 - 0.04, y0, h - 0.1, BARN_LIT, BARN_SHADE, BARN_BASE)
+        battens(wx0, wz1 + 0.04, x - 2.8, wz1 + 0.04, y0, h - 0.1, BARN_SHADE, BARN_LIT, BARN_BASE)
+        battens(x + 2.8, wz1 + 0.04, wx1, wz1 + 0.04, y0, h - 0.1, BARN_LIT, BARN_SHADE, BARN_BASE)
+        gable(x, y0 + h, z, w + 0.1, d, 2.5, 0.8, BARN_ROOF, BARN_ROOF, 0x5a3d30)
+        side = 0 - 1
+        while side <= 1 {
+            gx = x + (side as float) * (w * 0.5 - t * 0.5)
+            box(gx, y0 + h, z, t, 0.9, d - 2.0, BARN)
+            box(gx, y0 + h + 0.9, z, t, 0.85, d - 5.0, BARN)
+            box(gx, y0 + h + 1.75, z, t, 0.7, d - 8.4, BARN)
+            box(gx + (side as float) * 0.1, y0 + h + 0.2, z, 0.2, 1.5, 1.5, TRIM)
+            side = side + 2
+        }
+        // the hayloft floor and its ladder
+        box(x, y0 + 3.3, z - 2.6, w - 1.2, 0.2, d * 0.5 - 1.0, WOOD)
+        k = 0
+        while k < 6 {
+            box(x - 6.4, y0 + 0.5 + (k as float) * 0.55, z - 4.6, 0.9, 0.1, 0.12, WOOD_DARK)
+            k = k + 1
+        }
+        // round bales inside and a lantern over the door
+        cyl_x(x - 4.2, y0 + 0.9, z - 3.2, 0.9, 1.5, HAY)
+        cyl_x(x + 4.6, y0 + 0.85, z - 3.6, 0.85, 1.5, HAY)
+        cyl_x(x - 1.0, y0 + 0.8, z + 2.6, 0.8, 1.5, HAY)
+        cyl_x(x + 3.4, y0 + 0.75, z + 1.0, 0.75, 1.5, HAY)
+        box(x, y0 + 3.0, wz1 + 0.2, 0.34, 0.5, 0.34, LAMP)
+    }
+}
+
+// Everything else in the yard, in one model.
+props(e: *Engine) -> *VoxModel {
+    return vox.model(e, "Yard") {
+        // ---- the tool shed (-27, 6), open to the east
+        sx = 0.0 - 27.0
+        sz = 6.0
+        y0 = land.ground_at(sx, sz)
+        box(sx, y0 - 0.05, sz, 6.5, 0.12, 5.5, 0x6a5340)
+        box(sx - 3.3, y0, sz, 0.4, 2.7, 6.0, SHED_WALL)
+        box(sx, y0, sz - 2.8, 7.0, 2.7, 0.4, SHED_WALL)
+        box(sx, y0, sz + 2.8, 7.0, 2.7, 0.4, SHED_WALL)
+        battens(sx - 3.54, sz - 3.0, sx - 3.54, sz + 3.0, y0, 2.6, SHED_BATTEN, SHED_WALL, SHED_BASE)
+        battens(sx - 3.5, sz - 3.04, sx + 3.5, sz - 3.04, y0, 2.6, SHED_WALL, SHED_BATTEN, SHED_BASE)
+        battens(sx - 3.5, sz + 3.04, sx + 3.5, sz + 3.04, y0, 2.6, SHED_BATTEN, SHED_WALL, SHED_BASE)
+        box(sx + 3.3, y0 + 2.2, sz, 0.4, 0.5, 6.0, WOOD_DARK)
+        gable(sx, y0 + 2.7, sz, 7.0, 6.0, 1.0, 0.5, ROOF_DARK, ROOF, ROOF_DARK)
+        k = 0
+        while k < 4 {
+            tz = sz - 2.0 + (k as float) * 1.3
+            box(sx - 2.8, y0 + 0.2, tz, 0.1, 1.7, 0.1, WOOD_DARK)
+            box(sx - 2.8, y0 + 0.05, tz, 0.34, 0.4, 0.1, 0x7a7a7a)
+            k = k + 1
+        }
+
+        // ---- the farm trailer (3, 5), drawbar toward the barn
+        tx = 3.0
+        tz = 5.0
+        ty = land.ground_at(tx, tz)
+        box(tx, ty + 0.62, tz, 5.0, 0.16, 2.6, 0x5f5e58)
+        wx = 0 - 1
+        while wx <= 1 {
+            cyl_z(tx + (wx as float) * 1.6, ty + 0.46, tz - 1.36, 0.46, 0.28, 0x33322e)
+            cyl_z(tx + (wx as float) * 1.6, ty + 0.46, tz + 1.36, 0.46, 0.28, 0x33322e)
+            cyl_z(tx + (wx as float) * 1.6, ty + 0.46, tz - 1.36, 0.18, 0.32, 0x8a8a8a)
+            cyl_z(tx + (wx as float) * 1.6, ty + 0.46, tz + 1.36, 0.18, 0.32, 0x8a8a8a)
+            wx = wx + 2
+        }
+        bed = ty + 0.78
+        box(tx, bed, tz, 4.8, 0.12, 2.4, WOOD)
+        k = 0
+        while k < 6 {
+            px = tx - 2.5 + 0.35 + (k as float) * 0.78
+            near = WOOD
+            far = 0x6d5133
+            if k % 2 == 1 {
+                near = 0x6d5133
+                far = WOOD
+            }
+            box(px, bed, tz - 1.22, 0.72, 0.62, 0.16, near)
+            box(px, bed, tz + 1.22, 0.72, 0.62, 0.16, far)
+            k = k + 1
+        }
+        box(tx - 2.38, bed, tz, 0.16, 0.62, 2.4, WOOD)
+        box(tx - 2.4, bed - 0.04, tz - 1.24, 0.2, 0.74, 0.2, WOOD_DARK)
+        box(tx + 2.4, bed - 0.04, tz - 1.24, 0.2, 0.74, 0.2, WOOD_DARK)
+        box(tx - 2.4, bed - 0.04, tz + 1.24, 0.2, 0.74, 0.2, WOOD_DARK)
+        box(tx + 2.4, bed - 0.04, tz + 1.24, 0.2, 0.74, 0.2, WOOD_DARK)
+        box_rot(tx + 2.4, bed + 0.1, tz, 0.16, 0.5, 2.3, WOOD_DARK, 0.0, 0.0, 0.0 - 0.5)
+        box_rot(tx - 3.4, ty + 0.62, tz, 1.9, 0.14, 0.14, 0x5f5e58, 0.0, 0.0, 0.06)
+        cyl(tx - 4.2, ty, tz, 0.12, 0.62, METAL)
+
+        // ---- the shop stall (21, 9)
+        hx = 21.0
+        hz = 9.0
+        hy = land.ground_at(hx, hz)
+        box(hx - 2.1, hy, hz - 1.3, 0.18, 2.5, 0.18, WOOD)
+        box(hx + 2.1, hy, hz - 1.3, 0.18, 2.5, 0.18, WOOD)
+        box(hx - 2.1, hy, hz + 1.3, 0.18, 2.5, 0.18, WOOD)
+        box(hx + 2.1, hy, hz + 1.3, 0.18, 2.5, 0.18, WOOD)
+        box(hx, hy + 0.9, hz + 0.9, 4.4, 0.16, 1.1, WOOD)
+        box(hx, hy + 0.16, hz + 0.9, 4.2, 0.30, 0.94, WOOD_DARK)
+        box(hx, hy + 0.50, hz + 0.9, 4.2, 0.28, 0.90, PLANK_LIT)
+        box(hx, hy + 0.80, hz + 0.9, 4.2, 0.24, 0.94, WOOD_DARK)
+        k = 0
+        while k < 8 {
+            stripe = RED
+            if k % 2 == 1 { stripe = CREAM }
+            box_rot(hx - 1.93 + (k as float) * 0.55, hy + 2.72, hz - 0.2, 0.55, 0.1, 3.4, stripe, 0.0 - 0.22, 0.0, 0.0)
+            k = k + 1
+        }
+        box(hx, hy + 2.42, hz - 1.85, 4.4, 0.16, 0.16, WOOD)
+        k = 0
+        while k < 4 {
+            crate = BARN
+            if k % 2 == 0 { crate = HAY }
+            box(hx - 1.5 + (k as float), hy + 1.06, hz + 0.9, 0.7, 0.34, 0.7, crate)
+            k = k + 1
+        }
+        box(hx, hy + 1.35, hz - 1.35, 3.0, 1.0, 0.08, 0x2c3a2e)          // the sign board
+
+        // ---- the well (-7, 9): stone courses, a little roof, a bucket
+        ex = 0.0 - 7.0
+        ez = 9.0
+        ey = land.ground_at(ex, ez)
+        cyl(ex, ey - 0.06, ez, 1.15, 0.22, STONE_DARK)
+        cyl(ex, ey + 0.16, ez, 1.08, 0.30, STONE)
+        cyl(ex, ey + 0.46, ez, 1.04, 0.30, STONE_LIT)
+        cyl(ex, ey + 0.76, ez, 1.01, 0.22, STONE)
+        cyl(ex, ey + 0.95, ez, 1.10, 0.12, STONE_LIT)
+        box(ex - 0.95, ey + 1.0, ez, 0.16, 1.5, 0.16, WOOD)
+        box(ex + 0.95, ey + 1.0, ez, 0.16, 1.5, 0.16, WOOD)
+        box_rot(ex, ey + 2.75, ez + 0.42, 2.4, 0.12, 1.2, BARN_ROOF, 0.0 - 0.6, 0.0, 0.0)
+        box_rot(ex, ey + 2.75, ez - 0.42, 2.4, 0.12, 1.2, BARN_ROOF, 0.6, 0.0, 0.0)
+        cyl_x(ex, ey + 2.35, ez, 0.09, 2.0, WOOD_DARK)
+        box(ex + 0.3, ey + 1.5, ez, 0.04, 0.8, 0.04, METAL)
+        cyl(ex + 0.3, ey + 1.2, ez, 0.16, 0.26, 0x6a6a6a)
+
+        // ---- the chicken coop (-25, 18), door south, a run before it
+        cx = 0.0 - 25.0
+        cz = 18.0
+        cy = land.ground_at(cx, cz)
+        box(cx, cy, cz, 6.0, 2.2, 5.0, 0x8a6a45)
+        box_rot(cx, cy + 2.65, cz + 1.5, 6.6, 0.16, 3.6, BARN_ROOF, 0.0 - 0.42, 0.0, 0.0)
+        box_rot(cx, cy + 2.65, cz - 1.5, 6.6, 0.16, 3.6, BARN_ROOF, 0.42, 0.0, 0.0)
+        box(cx, cy + 2.2, cz, 6.2, 0.9, 5.2, 0x6a5340)
+        box(cx, cy - 0.08, cz, 6.2, 0.30, 5.2, 0x4b3b2a)
+        k = 0
+        while k < 6 {
+            plank = WOOD_DARK
+            if k % 3 == 0 { plank = PLANK_LIT }
+            if k % 3 == 1 { plank = WOOD }
+            box(cx - 2.5 + (k as float), cy + 1.1, cz + 2.52, 0.88, 2.1, 0.10, plank)
+            k = k + 1
+        }
+        box(cx, cy + 3.02, cz, 6.4, 0.16, 0.5, RAIL_TOP)
+        box(cx, cy + 0.35, cz + 2.55, 1.2, 0.9, 0.16, 0x4b3b2a)
+        box(cx, cy, cz + 2.95, 1.1, 0.14, 0.9, WOOD)
+        fence(0.0 - 31.0, 20.5, 0.0 - 19.0, 20.5, 0.0, 0.0, 0.0, 0.0)
+        fence(0.0 - 31.0, 25.5, 0.0 - 19.0, 25.5, 6.0, 2.6, 0.0, 0.0)
+        fence(0.0 - 31.0, 20.5, 0.0 - 31.0, 25.5, 0.0, 0.0, 0.0, 0.0)
+        fence(0.0 - 19.0, 20.5, 0.0 - 19.0, 25.5, 2.5, 2.6, 0.0, 0.0)
+        cyl(0.0 - 20.6, cy, 24.2, 0.13, 2.6, METAL)                     // the coop's lamp
+        box(0.0 - 20.6, cy + 2.6, 24.2, 0.42, 0.42, 0.42, LAMP)
+        box(0.0 - 20.6, cy + 2.95, 24.2, 0.6, 0.12, 0.6, 0x4a4842)
+
+        // ---- the doghouse (-14, 17)
+        dx = 0.0 - 14.0
+        dz = 17.0
+        dy = land.ground_at(dx, dz)
+        box(dx, dy, dz, 1.7, 1.1, 1.5, 0x8a5a3a)
+        box_rot(dx - 0.5, dy + 1.55, dz, 1.2, 0.14, 1.8, BARN_ROOF, 0.0, 0.0, 0.5)
+        box_rot(dx + 0.5, dy + 1.55, dz, 1.2, 0.14, 1.8, BARN_ROOF, 0.0, 0.0, 0.0 - 0.5)
+        box(dx, dy + 0.1, dz + 0.78, 0.9, 0.85, 0.1, 0x3d3124)
+        box(dx, dy + 0.95, dz + 0.80, 0.8, 0.28, 0.04, 0xe0d0a8)          // BRAMBLE
+
+        // ---- the yard lamp (8, 14)
+        cyl(8.0, 0.0, 14.0, 0.15, 3.1, METAL)
+        box(8.0, 3.1, 14.0, 0.5, 0.5, 0.5, LAMP)
+        box(8.0, 3.6, 14.0, 0.7, 0.14, 0.7, 0x4a4842)
+
+        // ---- hay bales, round, and square ones stacked by the barn
+        cyl_x(24.0, 0.95, 0.0 - 2.0, 0.95, 1.52, HAY)
+        cyl_x(27.0, 0.90, 4.0, 0.90, 1.44, HAY)
+        cyl_x(0.0 - 30.0, 1.0, 0.0 - 6.0, 1.0, 1.6, HAY)
+        cyl_x(20.0, 0.85, 0.0 - 20.0, 0.85, 1.36, HAY)
+        cyl_x(0.0 - 8.0, 0.8, 0.0 - 22.0, 0.8, 1.28, HAY)
+        box(24.0, 0.0, 0.0 - 14.0, 1.0, 0.6, 0.7, HAY)
+        box(25.1, 0.0, 0.0 - 14.0, 1.0, 0.6, 0.7, HAY)
+        box(24.0, 0.62, 0.0 - 12.9, 1.0, 0.6, 0.7, HAY)
+        box(25.1, 0.62, 0.0 - 12.9, 1.0, 0.6, 0.7, HAY)
+
+        // ---- the laundry line (-27,-2) to (-27,8); its cloths move, so they are not here
+        box(0.0 - 27.0, 0.0, 0.0 - 2.0, 0.14, 2.3, 0.14, WOOD)
+        box(0.0 - 27.0, 0.0, 8.0, 0.14, 2.3, 0.14, WOOD)
+        box(0.0 - 27.0, 2.2, 3.0, 0.05, 0.05, 10.2, 0xe8e0cc)
+    }
+}
+
+// The yard's fence with a mouth at every lane, and each field's fence with
+// its gate opening (the gates themselves come with buying fields).
+fences(e: *Engine) -> *VoxModel {
+    return vox.model(e, "Fences") {
+        fence(0.0 - 31.0, 0.0 - 27.0, 31.0, 0.0 - 27.0, 27.0, 3.0, 11.0, 3.0)
+        fence(0.0 - 31.0, 27.0, 31.0, 27.0, 33.0, 3.0, 19.0, 3.0)
+        fence(31.0, 0.0 - 27.0, 31.0, 27.0, 41.0, 6.0, 0.0, 0.0)
+        fence(0.0 - 31.0, 0.0 - 27.0, 0.0 - 31.0, 27.0, 37.0, 3.0, 0.0, 0.0)
+        // home wheat (34,8)-(88,56), gate west at z 14, 6 m wide
+        field_fence(34.0, 8.0, 88.0, 56.0, 34.0, 14.0, 6.0)
+        field_fence(0.0 - 34.0, 0.0 - 92.0, 26.0, 0.0 - 46.0, 0.0 - 4.0, 0.0 - 46.0, 3.6)
+        field_fence(96.0, 0.0 - 34.0, 142.0, 16.0, 96.0, 4.0, 3.6)
+        field_fence(44.0, 74.0, 96.0, 120.0, 44.0, 75.0, 3.6)
+        field_fence(0.0 - 50.0 - 50.0, 6.0, 0.0 - 50.0, 52.0, 0.0 - 50.0, 28.0, 3.6)
+        field_fence(0.0 - 124.0, 0.0 - 96.0, 0.0 - 62.0, 0.0 - 50.0, 0.0 - 62.0, 0.0 - 70.0, 3.6)
+        // the cow pasture (-36,62)-(0,96), its gate north at x -18
+        fence(0.0 - 36.0, 62.0, 0.0, 62.0, 18.0, 3.6, 0.0, 0.0)
+        fence(0.0, 62.0, 0.0, 96.0, 0.0, 0.0, 0.0, 0.0)
+        fence(0.0 - 36.0, 96.0, 0.0, 96.0, 0.0, 0.0, 0.0, 0.0)
+        fence(0.0 - 36.0, 62.0, 0.0 - 36.0, 96.0, 0.0, 0.0, 0.0, 0.0)
+    }
+}
+
+// A field's four fences, the gate's gap on whichever edge (gx, gz) is on.
+field_fence(_ctx: ptr, x0: float, z0: float, x1: float, z1: float, gx: float, gz: float, gw: float) {
+    on_n = gz - z0 < 0.6 && z0 - gz < 0.6
+    on_s = gz - z1 < 0.6 && z1 - gz < 0.6
+    on_w = gx - x0 < 0.6 && x0 - gx < 0.6
+    on_e = gx - x1 < 0.6 && x1 - gx < 0.6
+    gn = 0.0
+    if on_n { gn = gw }
+    gs = 0.0
+    if on_s { gs = gw }
+    gwe = 0.0
+    if on_w { gwe = gw }
+    ge = 0.0
+    if on_e { ge = gw }
+    fence(_ctx, x0, z0, x1, z0, gx - x0, gn, 0.0, 0.0)
+    fence(_ctx, x0, z1, x1, z1, gx - x0, gs, 0.0, 0.0)
+    fence(_ctx, x0, z0, x0, z1, gz - z0, gwe, 0.0, 0.0)
+    fence(_ctx, x1, z0, x1, z1, gz - z0, ge, 0.0, 0.0)
+}
+
+yard(e: *Engine) -> *Yard {
+    y = heap.new(Yard)
+    y.house = farmhouse(e) as ptr
+    y.barn = barn(e) as ptr
+    y.props = props(e) as ptr
+    y.fences = fences(e) as ptr
+    y.barn_ridge = land.ground_at(14.0, 0.0 - 11.0) + 6.5
+    return y
+}

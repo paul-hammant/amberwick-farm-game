@@ -1,0 +1,37 @@
+// farm.debug: the debug start, the original's #all. Every scene can be
+// opened straight from the environment:
+//
+//     AMBERWICK_ALL=1            everything unlocked, lots of money
+//     AMBERWICK_POS=x,y,z        where the player (or camera) starts
+//     AMBERWICK_LOOK=x,y,z       what it looks at
+//     AMBERWICK_HOUR=17.0        the hour, held
+//     AMBERWICK_WEATHER=rain     clear, rain or storm
+
+import std.os
+import std.string
+import ae3d.core
+
+// "x,y,z" from the environment, or the default.
+env_vec3(name: string, fallback: Vec3) -> Vec3 {
+    text = os.getenv(name)
+    if text == null { return fallback }
+    parts = string.split(text, ",")
+    if string.array_size(parts) != 3 {
+        string.array_free(parts)
+        return fallback
+    }
+    x, ex = string.to_float(string.array_get(parts, 0))
+    y, ey = string.to_float(string.array_get(parts, 1))
+    z, ez = string.to_float(string.array_get(parts, 2))
+    string.array_free(parts)
+    if ex != "" || ey != "" || ez != "" { return fallback }
+    return core.vec3(x, y, z)
+}
+
+all_unlocked() -> bool { return core.env_int("AMBERWICK_ALL", 0) != 0 }
+
+weather() -> string {
+    w = os.getenv("AMBERWICK_WEATHER")
+    if w == null { return "clear" }
+    return w
+}

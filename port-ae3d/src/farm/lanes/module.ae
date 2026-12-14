@@ -1,0 +1,122 @@
+// farm.lanes: the dirt lanes between the fields, as the original laid them
+// (src/world/decals.js LANES, PATHS, LANE_GATE, LANE_BARN): two wheel
+// tracks with grass between them out in the valley, a worn footpath from
+// the yard to the home field, and the pressed tracks in the yard from the
+// east gate to the trailer and on to the barn door. Ribbons on the land.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.ribbons
+import farm.land
+
+ground(context: ptr, x: float, z: float) -> float {
+    return land.ground_at(x, z)
+}
+
+// A lane out in the valley: two tracks 1.5 m apart, grass between.
+lane(e: *Engine, r: *Ribbon) {
+    engine.engine_add_model(e, ribbons.ribbon_model(r))
+}
+
+lanes(e: *Engine) {
+    // A: the yard's east mouth, past the home field, to the sunflowers
+    lane(e, ribbons.ribbon(0.62) {
+        ribbon_ground(ground, null)
+        ribbon_tracks(1.5)
+        ribbon_colour(0.20, 0.14, 0.08)
+        ribbon_feather(0.6)
+        ribbon_ends(3.0)
+        ribbon_point(28.0, 14.0)
+        ribbon_point(44.0, 20.0)
+        ribbon_point(70.0, 24.0)
+        ribbon_point(96.0, 4.0)
+        ribbon_point(110.0, 0.0 - 8.0)
+    })
+    // B: the north mouth to the barley
+    lane(e, ribbons.ribbon(0.62) {
+        ribbon_ground(ground, null)
+        ribbon_tracks(1.5)
+        ribbon_colour(0.20, 0.14, 0.08)
+        ribbon_feather(0.6)
+        ribbon_ends(3.0)
+        ribbon_point(0.0 - 4.0, 0.0 - 24.0)
+        ribbon_point(0.0 - 4.0, 0.0 - 40.0)
+        ribbon_point(0.0 - 4.0, 0.0 - 46.0)
+    })
+    // C: the south mouth down to the corn by the stream
+    lane(e, ribbons.ribbon(0.62) {
+        ribbon_ground(ground, null)
+        ribbon_tracks(1.5)
+        ribbon_colour(0.20, 0.14, 0.08)
+        ribbon_feather(0.6)
+        ribbon_ends(3.0)
+        ribbon_point(2.0, 26.0)
+        ribbon_point(18.0, 52.0)
+        ribbon_point(40.0, 70.0)
+        ribbon_point(60.0, 96.0)
+    })
+    // D: the west mouth to the pumpkins
+    lane(e, ribbons.ribbon(0.62) {
+        ribbon_ground(ground, null)
+        ribbon_tracks(1.5)
+        ribbon_colour(0.20, 0.14, 0.08)
+        ribbon_feather(0.6)
+        ribbon_ends(3.0)
+        ribbon_point(0.0 - 28.0, 10.0)
+        ribbon_point(0.0 - 44.0, 20.0)
+        ribbon_point(0.0 - 50.0, 28.0)
+    })
+    // E: the north-west mouth up to the lavender ridge
+    lane(e, ribbons.ribbon(0.62) {
+        ribbon_ground(ground, null)
+        ribbon_tracks(1.5)
+        ribbon_colour(0.20, 0.14, 0.08)
+        ribbon_feather(0.6)
+        ribbon_ends(3.0)
+        ribbon_point(0.0 - 20.0, 0.0 - 24.0)
+        ribbon_point(0.0 - 46.0, 0.0 - 52.0)
+        ribbon_point(0.0 - 62.0, 0.0 - 70.0)
+    })
+    // F: the south-west mouth to the pond
+    lane(e, ribbons.ribbon(0.62) {
+        ribbon_ground(ground, null)
+        ribbon_tracks(1.5)
+        ribbon_colour(0.20, 0.14, 0.08)
+        ribbon_feather(0.6)
+        ribbon_ends(3.0)
+        ribbon_point(0.0 - 12.0, 26.0)
+        ribbon_point(0.0 - 40.0, 56.0)
+        ribbon_point(0.0 - 62.0, 84.0)
+    })
+    // the footpath from the yard to the home field's gate: narrower, paler
+    lane(e, ribbons.ribbon(1.1) {
+        ribbon_ground(ground, null)
+        ribbon_colour(0.27, 0.20, 0.12)
+        ribbon_feather(0.7)
+        ribbon_ends(2.0)
+        ribbon_opacity(0.8)
+        ribbon_point(12.0, 20.0)
+        ribbon_point(22.0, 16.0)
+        ribbon_point(31.0, 14.0)
+        ribbon_point(34.0, 14.0)
+        ribbon_point(36.0, 20.0)
+        ribbon_point(46.0, 22.0)
+    })
+    // the pressed tracks in the yard: the east gate to the trailer, then the barn door
+    lane(e, ribbons.ribbon(0.7) {
+        ribbon_ground(ground, null)
+        ribbon_tracks(1.9)
+        ribbon_colour(0.12, 0.08, 0.05)
+        ribbon_feather(0.55)
+        ribbon_ends(2.0)
+        ribbon_opacity(0.75)
+        ribbon_point(30.2, 13.6)
+        ribbon_point(22.0, 12.4)
+        ribbon_point(14.0, 10.6)
+        ribbon_point(7.6, 8.4)
+        ribbon_point(3.2, 6.8)
+        ribbon_point(6.4, 3.2)
+        ribbon_point(10.0, 0.0 - 1.6)
+        ribbon_point(13.6, 0.0 - 5.6)
+    })
+}

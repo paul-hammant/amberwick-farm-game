@@ -1,0 +1,310 @@
+// farm.land: the valley's ground. The height is the original's groundAt
+// (src/world/height.js), number for number: a flat home valley with a
+// gentle +/-1.2 m roll, hills rising past 165 m and far hills past 470 m,
+// the ridge behind the lavender, the mill hill, the pond's bowl and the
+// stream's channel, and every field, the yard and the pasture flattened
+// onto pads with a graded bank round each.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.physics
+import ae3d.picture
+
+extern calloc(count: int, size: int) -> ptr
+extern free(p: ptr)
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern sqrt(x: float) -> float
+
+const POND_X = -70.0
+const POND_Z = 120.0
+const POND_R = 26.0
+const POND_DEPTH = -2.5
+const WATER_Y = -0.55
+const JETTY_AX = -58.0
+const JETTY_AZ = 97.0
+const JETTY_BX = -71.0
+const JETTY_BZ = 113.0
+const JETTY_Y = 0.30
+const JETTY_HW = 1.10
+
+// The height field: 801 points a side, 2.5 m apart, 2 km across.
+const GRID = 801
+const CELL = 2.5
+const HALF = 1000.0
+
+clampf(v: float, a: float, b: float) -> float {
+    if v < a { return a }
+    if v > b { return b }
+    return v
+}
+
+mixf(a: float, b: float, t: float) -> float { return a + (b - a) * t }
+
+smooth(a: float, b: float, x: float) -> float {
+    t = clampf((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+}
+
+// The stream: a polyline from the pond's south-west out east, 7 m wide.
+seg_dist2(x: float, z: float, ax: float, az: float, bx: float, bz: float) -> float {
+    ex = bx - ax
+    ez = bz - az
+    t = clampf(((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez), 0.0, 1.0)
+    dx = x - (ax + ex * t)
+    dz = z - (az + ez * t)
+    return dx * dx + dz * dz
+}
+
+stream_dist(x: float, z: float) -> float {
+    best = seg_dist2(x, z, 0.0 - 60.0, 150.0, 0.0, 132.0)
+    d = seg_dist2(x, z, 0.0, 132.0, 60.0, 112.0)
+    if d < best { best = d }
+    d = seg_dist2(x, z, 60.0, 112.0, 140.0, 96.0)
+    if d < best { best = d }
+    d = seg_dist2(x, z, 140.0, 96.0, 240.0, 90.0)
+    if d < best { best = d }
+    return sqrt(best)
+}
+
+// One flat pad: inside it the ground is 0; within `feather` of its edge the
+// natural height is eased in from 0, so a pad on a slope is a terrace.
+pad(h: float, x: float, z: float, x0: float, z0: float, x1: float, z1: float, feather: float) -> float {
+    dx = x0 - x
+    if dx <= 0.0 { dx = x - x1 }
+    dz = z0 - z
+    if dz <= 0.0 { dz = z - z1 }
+    if dx > 0.0 || dz > 0.0 {
+        ox = dx
+        if ox < 0.0 { ox = 0.0 }
+        oz = dz
+        if oz < 0.0 { oz = 0.0 }
+        d = sqrt(ox * ox + oz * oz)
+        if d < feather {
+            t = d / feather
+            return h * t * t * (3.0 - 2.0 * t)
+        }
+        return h
+    }
+    return 0.0
+}
+
+// Whether (x, z) is inside a rectangle, and how far inside (negative out).
+inside(x: float, z: float, x0: float, z0: float, x1: float, z1: float) -> float {
+    a = x - x0
+    b = x1 - x
+    c = z - z0
+    d = z1 - z
+    m = a
+    if b < m { m = b }
+    if c < m { m = c }
+    if d < m { m = d }
+    return m
+}
+
+ground_at(x: float, z: float) -> float {
+    r = sqrt(x * x + z * z)
+    h = 0.0
+    if r > 150.0 {
+        rise = smooth(165.0, 500.0, r)
+        n = 0.5 + 0.5 * sin(x * 0.0131 + 0.7) * cos(z * 0.0117 - 1.1) + 0.22 * sin(x * 0.0295 - z * 0.0251 + 2.1)
+        h = 54.0 * rise * (0.38 + 0.68 * n)
+        far = smooth(470.0, 880.0, r)
+        h = h + 34.0 * far * (0.40 + 0.60 * sin(x * 0.0069 - 0.3) * cos(z * 0.0061 + 0.9))
+    }
+    h = h + 1.2 * (0.62 * sin(x * 0.0312 + 0.4) * cos(z * 0.0271 - 0.9) + 0.38 * sin((x + z) * 0.0163 + 2.2)) * (1.0 - smooth(130.0, 185.0, r))
+    // the ridge behind the lavender
+    if x < 0.0 - 20.0 && z < 0.0 - 40.0 {
+        dx = (x + 108.0) / 1.5
+        dz = z + 150.0
+        d = sqrt(dx * dx + dz * dz)
+        if d < 46.0 {
+            w = 1.0 - d / 46.0
+            h = h + 12.0 * w * w * (3.0 - 2.0 * w)
+        }
+    }
+    // the mill hill
+    if x > 30.0 && z < 0.0 - 60.0 {
+        dx = x - 120.0
+        dz = z + 150.0
+        d2 = dx * dx + dz * dz
+        if d2 < 62.0 * 62.0 {
+            w = 1.0 - sqrt(d2) / 62.0
+            h = h + 18.0 * w * w * (3.0 - 2.0 * w)
+        }
+    }
+    // the pond's bowl
+    if x > 0.0 - 112.0 && x < 0.0 - 28.0 && z > 78.0 && z < 162.0 {
+        dx = x - POND_X
+        dz = z - POND_Z
+        d = sqrt(dx * dx + dz * dz)
+        if d < 34.0 {
+            w = 1.0 - smooth(24.0, 34.0, d)
+            h = mixf(h, POND_DEPTH + 2.6 * smooth(10.0, 30.0, d), w)
+        }
+    }
+    // the stream's channel
+    if z > 60.0 && x > 0.0 - 85.0 && x < 265.0 {
+        sd = stream_dist(x, z)
+        if sd < 9.0 { h = mixf(h, 0.0 - 1.15, 1.0 - smooth(2.5, 6.5, sd)) }
+    }
+    // the jetty's footing
+    d = sqrt(seg_dist2(x, z, JETTY_AX, JETTY_AZ, JETTY_BX, JETTY_BZ))
+    if d < JETTY_HW + 1.2 {
+        w = 1.0 - smooth(JETTY_HW, JETTY_HW + 1.2, d)
+        if h < JETTY_Y { h = mixf(h, JETTY_Y, w) }
+    }
+    h = pad(h, x, z, 0.0 - 34.0, 0.0 - 30.0, 34.0, 30.0, 12.0)        // farmyard
+    h = pad(h, x, z, 34.0, 8.0, 88.0, 56.0, 7.0)                       // home wheat
+    h = pad(h, x, z, 0.0 - 34.0, 0.0 - 92.0, 26.0, 0.0 - 46.0, 8.0)    // north barley
+    h = pad(h, x, z, 96.0, 0.0 - 34.0, 142.0, 16.0, 7.0)               // sunflower rise
+    h = pad(h, x, z, 44.0, 74.0, 96.0, 120.0, 7.0)                     // stream corn
+    h = pad(h, x, z, 0.0 - 100.0, 6.0, 0.0 - 50.0, 52.0, 8.0)          // stone pumpkins
+    h = pad(h, x, z, 0.0 - 124.0, 0.0 - 96.0, 0.0 - 62.0, 0.0 - 50.0, 22.0) // ridge lavender
+    h = pad(h, x, z, 0.0 - 37.0, 61.0, 1.0, 97.0, 9.0)                 // cow pasture
+    return h
+}
+
+height_fn(x: float, z: float, context: ptr) -> float {
+    return ground_at(x - HALF, z - HALF)
+}
+
+// ── The ground's colours ───────────────────────────────────────────────
+
+// A soft value noise of three sines, 0..1.
+patches(x: float, z: float, s: float) -> float {
+    n = sin(x * 0.071 * s + 1.3) * cos(z * 0.063 * s - 0.4)
+    n = n + 0.55 * sin((x * 0.6 - z) * 0.113 * s + 2.0)
+    n = n + 0.30 * cos((x + z * 0.7) * 0.29 * s - 1.1)
+    return clampf(0.5 + 0.30 * n, 0.0, 1.0)
+}
+
+struct Rgb { r: float, g: float, b: float }
+
+rgb(r: float, g: float, b: float) -> Rgb { return Rgb { r: r, g: g, b: b } }
+
+mixc(a: Rgb, b: Rgb, t: float) -> Rgb {
+    return Rgb { r: mixf(a.r, b.r, t), g: mixf(a.g, b.g, t), b: mixf(a.b, b.b, t) }
+}
+
+// The original's ground palette (data.js GROUND.pal), in sRGB 0..1: the
+// grass ramp #7d8c3e .. #374718 with the dry straw #9a8a48, the yard's
+// #8a6a45 .. #5e4529, the hills' #7a8340 .. #5a6429 and dry #8a7c40.
+grass_at(x: float, z: float) -> Rgb {
+    n = patches(x, z, 1.0)
+    fine = patches(x * 3.1, z * 2.7, 1.0)
+    c = mixc(rgb(0.27, 0.34, 0.13), rgb(0.36, 0.44, 0.17), smooth(0.20, 0.50, n))
+    c = mixc(c, rgb(0.49, 0.55, 0.24), smooth(0.50, 0.85, n))
+    c = mixc(c, rgb(0.55, 0.52, 0.27), smooth(0.70, 0.95, fine) * 0.35)
+    c = mixc(c, rgb(0.24, 0.31, 0.10), smooth(0.35, 0.05, fine) * 0.35)
+    return c
+}
+
+hill_at(x: float, z: float, h: float) -> Rgb {
+    n = patches(x * 0.5, z * 0.5, 1.0)
+    c = mixc(rgb(0.35, 0.39, 0.16), rgb(0.48, 0.51, 0.25), n)
+    return mixc(c, rgb(0.54, 0.49, 0.25), smooth(30.0, 70.0, h) * 0.5)
+}
+
+soil_at(x: float, z: float) -> Rgb {
+    n = patches(x * 4.0, z * 4.0, 1.0)
+    return mixc(rgb(0.30, 0.22, 0.13), rgb(0.40, 0.30, 0.18), n)
+}
+
+yard_at(x: float, z: float) -> Rgb {
+    n = patches(x * 2.0, z * 2.0, 1.0)
+    return mixc(rgb(0.48, 0.41, 0.31), rgb(0.58, 0.50, 0.37), n)
+}
+
+// A field's soil shows under its crop, a metre in from its edge.
+field_soil(x: float, z: float) -> float {
+    w = smooth(0.0 - 0.5, 1.0, inside(x, z, 34.0, 8.0, 88.0, 56.0))
+    w = w + smooth(0.0 - 0.5, 1.0, inside(x, z, 0.0 - 34.0, 0.0 - 92.0, 26.0, 0.0 - 46.0))
+    w = w + smooth(0.0 - 0.5, 1.0, inside(x, z, 96.0, 0.0 - 34.0, 142.0, 16.0))
+    w = w + smooth(0.0 - 0.5, 1.0, inside(x, z, 44.0, 74.0, 96.0, 120.0))
+    w = w + smooth(0.0 - 0.5, 1.0, inside(x, z, 0.0 - 100.0, 6.0, 0.0 - 50.0, 52.0))
+    w = w + smooth(0.0 - 0.5, 1.0, inside(x, z, 0.0 - 124.0, 0.0 - 96.0, 0.0 - 62.0, 0.0 - 50.0))
+    return clampf(w, 0.0, 1.0)
+}
+
+colour_at(x: float, z: float, h: float) -> Rgb {
+    r = sqrt(x * x + z * z)
+    c = mixc(grass_at(x, z), hill_at(x, z, h), smooth(150.0, 260.0, r))
+    // the yard: packed dirt in a ragged patch round the buildings
+    yd = inside(x, z, 0.0 - 30.0, 0.0 - 24.0, 28.0, 22.0) + 4.0 * (patches(x * 3.0, z * 3.0, 1.0) - 0.5)
+    c = mixc(c, yard_at(x, z), smooth(0.0 - 2.0, 3.0, yd))
+    c = mixc(c, soil_at(x, z), field_soil(x, z))
+    // mud and wet sand at the pond and the stream
+    dp = sqrt((x - POND_X) * (x - POND_X) + (z - POND_Z) * (z - POND_Z))
+    wet = 1.0 - smooth(20.0, 27.0, dp)
+    if z > 60.0 { wet = wet + 1.0 - smooth(3.0, 7.0, stream_dist(x, z)) }
+    return mixc(c, rgb(0.33, 0.28, 0.19), clampf(wet, 0.0, 1.0) * 0.8)
+}
+
+// ── Making it ───────────────────────────────────────────────────────────
+
+// The ground's colours as one picture over the whole field, a texel about a
+// metre: drawn the same on Vulkan and OpenGL (vertex colours are Vulkan's
+// alone). Its uvs are the height field mesh's, 0..1 across the grid.
+const TEXELS = 2048
+const GROUND_TEXTURE = "amberwick://ground"
+
+byte_of(v: float) -> int {
+    i = (v * 255.0 + 0.5) as int
+    if i < 0 { return 0 }
+    if i > 255 { return 255 }
+    return i
+}
+
+paint(n: int) {
+    pixels = calloc(n * n, 4)
+    out = pixels as byte[]
+    span = (GRID - 1) as float * CELL
+    y = 0
+    while y < n {
+        z = ((y as float) + 0.5) / (n as float) * span - HALF
+        x0 = 0
+        while x0 < n {
+            x = ((x0 as float) + 0.5) / (n as float) * span - HALF
+            c = colour_at(x, z, ground_at(x, z))
+            o = (y * n + x0) * 4
+            out[o] = byte_of(c.r)
+            out[o + 1] = byte_of(c.g)
+            out[o + 2] = byte_of(c.b)
+            out[o + 3] = 255
+            x0 = x0 + 1
+        }
+        y = y + 1
+    }
+    _r = picture.register_rgba(GROUND_TEXTURE, pixels, n, n)
+    free(pixels)
+}
+
+struct Land {
+    field: ptr      // *Heightfield
+    model: ptr      // *Model
+}
+
+// The ground as one height field collider, drawn from the same heights and
+// coloured per vertex.
+land(e: *Engine) -> *Land {
+    o = engine.object(e, "Ground", null)
+    hf = physics.heightfield(o, GRID, GRID, CELL) {
+        field_from_function(height_fn, null)
+        field_origin(core.vec3(0.0 - HALF, 0.0, 0.0 - HALF))
+        field_friction(0.8)
+    }
+    m = physics.heightfield_draw(hf)
+    paint(TEXELS)
+    core.model_set_texture(m, GROUND_TEXTURE)
+    core.model_matte(m, 1.0, 1.0, 1.0)
+    l = heap.new(Land)
+    l.field = hf as ptr
+    l.model = m as ptr
+    return l
+}
+
+height(l: *Land, x: float, z: float) -> float {
+    return physics.heightfield_height(l.field as *Heightfield, x, z)
+}
