@@ -1,0 +1,135 @@
+// farm.sound: every sound made as it is heard (ae3d.synth, docs/audio-dsp.md),
+// none from a file, as the original made its own with the Web Audio API.
+// The wind's bed, the scythe's swoosh and the crunch of the cut, the
+// rising pop of grain into the sack, the coins of a sale and the chime of a
+// golden ear or a level.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.dsp
+import ae3d.synth
+
+struct Sounds {
+    mixer: ptr
+    player: ptr
+    wind: ptr
+    swoosh: ptr
+    crunch: ptr
+    pop: ptr
+    coin: ptr
+    chime: ptr
+    pour: ptr
+    pop_up: float          // the gather pops climb while gathering
+}
+
+sounds(e: *Engine) -> *Sounds {
+    s = heap.new(Sounds)
+    m = synth.mixer(48000) {
+        bus("ambience") {
+            reverb(0.7, 0.5, 0.2)
+        }
+        bus("world") {
+            compressor(0.0 - 14.0, 3.0)
+        }
+        bus("ui") {
+            reverb(0.5, 0.4, 0.18)
+        }
+        master() {
+            limiter(0.0 - 1.0)
+        }
+    }
+    // the wind over the valley: pink noise through a soft band, gusting
+    s.wind = synth.voice(m, "ambience") {
+        pink(0.8)
+        bandpass(380.0, 0.9)  tag("whistle")  lfo(0.11, 0.6, dsp.S_HOLD)
+        lowpass(1400.0)
+        gain(0.14)  tag("gust")
+        glide(0.6)
+    } as ptr
+    // the swoosh: a breath of noise sweeping up as the blade goes through
+    s.swoosh = synth.voice(m, "world") {
+        white(1.0)
+        bandpass(700.0, 1.6)  sweep(3.2, 0.16)
+        adsr(0.03, 0.12, 0.0, 0.08)
+        gain(0.32)
+    } as ptr
+    // the crunch: dry stalks snapping, brown noise with a fast clicky top
+    s.crunch = synth.voice(m, "world") {
+        brown(1.0)
+        white(0.5)
+        bandpass(2400.0, 0.8)  tag("bite")
+        adsr(0.001, 0.07, 0.0, 0.05)
+        drive(2.0, 0.6)
+        gain(0.42)
+    } as ptr
+    // a pop of grain into the sack, its pitch rising as it fills
+    s.pop = synth.voice(m, "ui") {
+        sine(520.0)  sweep(1.6, 0.04)
+        triangle(1040.0, 0.25)
+        adsr(0.002, 0.05, 0.0, 0.03)
+        gain(0.16)
+    } as ptr
+    // a coin's tick: two bright partials struck, FM for the metal
+    s.coin = synth.voice(m, "ui") {
+        fm(1760.0) {
+            op(1.0, 1.0)
+            op(2.76, 0.6)
+        }
+        adsr(0.001, 0.09, 0.0, 0.06)
+        gain(0.13)
+    } as ptr
+    // a chime: a bell, for a golden ear and a level
+    s.chime = synth.voice(m, "ui") {
+        fm(880.0) {
+            op(1.0, 1.0)
+            op(3.5, 1.4)
+        }
+        adsr(0.002, 0.9, 0.0, 0.6)
+        gain(0.18)
+    } as ptr
+    // grain poured into the trailer: a hiss of falling seed
+    s.pour = synth.voice(m, "world") {
+        white(0.8)
+        highpass(1800.0)
+        bandpass(4200.0, 0.7)  lfo(9.0, 0.3)
+        adsr(0.05, 0.2, 0.8, 0.3)
+        gain(0.16)
+    } as ptr
+    s.mixer = m as ptr
+    s.player = synth.play(e, m) as ptr
+    s.pop_up = 1.0
+    return s
+}
+
+swoosh(s: *Sounds) { synth.trigger(s.swoosh as *SynthVoice, 0.06) }
+
+// The crunch of `n` plants: louder and lower the more there are.
+crunch(s: *Sounds, n: int) {
+    if n <= 0 { return }
+    v = s.crunch as *SynthVoice
+    bite = 2600.0 - 60.0 * (n as float)
+    if bite < 1200.0 { bite = 1200.0 }
+    synth.set(v, "bite", bite)
+    synth.trigger(v, 0.02 + 0.004 * (n as float))
+}
+
+// A pop for grain gone in; `fill` 0..1 how full the sack is.
+pop(s: *Sounds, fill: float) {
+    synth.set_pitch(s.pop as *SynthVoice, 0.85 + 0.8 * fill)
+    synth.trigger(s.pop as *SynthVoice, 0.015)
+}
+
+coin(s: *Sounds, pitch: float) {
+    synth.set_pitch(s.coin as *SynthVoice, pitch)
+    synth.trigger(s.coin as *SynthVoice, 0.02)
+}
+
+chime(s: *Sounds, pitch: float) {
+    synth.set_pitch(s.chime as *SynthVoice, pitch)
+    synth.trigger(s.chime as *SynthVoice, 0.05)
+}
+
+pour(s: *Sounds, seconds: float) { synth.trigger(s.pour as *SynthVoice, seconds) }
+
+// The wind's loudness: 0 calm to 1 a gale.
+wind(s: *Sounds, gust: float) { synth.set(s.wind as *SynthVoice, "gust", 0.06 + 0.22 * gust) }

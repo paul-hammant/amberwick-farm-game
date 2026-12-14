@@ -1,0 +1,163 @@
+// farm.rules: the game's rules as numbers, with no engine: what a crop
+// sells for, what the sack holds, how XP makes levels and skill points,
+// how fast a cut plant grows back. The original's (src/data.js, state.js).
+// tests/test_rules.ae holds them.
+
+extern pow(x: float, y: float) -> float
+
+const WHEAT_PRICE = 1.50           // a grain of wheat
+const GOLDEN_MUL = 10.0            // a golden ear's grain, against a plain one
+const SACK_START = 200             // the sack's first capacity
+const REGROW_WHEAT = 210.0         // seconds from stubble to gold
+const RAIN_GROWTH = 2.5            // regrowth's pace in rain
+const XP_PER_DOLLAR = 0.1          // a sale's XP: a tenth of what it paid
+const GOLDEN_ODDS = 400            // one clump in this many is a golden ear
+
+// Swing and reach (the original's scythe): reach in metres, half the arc in
+// radians, a swing's seconds.
+const BLADE_REACH = 2.3
+const ARC_HALF = 0.9
+const SWING_SECONDS = 0.42
+const GATHER_RADIUS = 3.2          // metres round the aim and the feet
+const GATHER_RATE = 60.0           // grain a second into the sack
+
+struct Ledger {
+    money: float
+    xp: int
+    level: int
+    points: int                    // skill points to spend
+    grain: int                     // plain grain in the sack
+    gold: int                      // golden grain in the sack
+    cap: int
+    earned: float                  // all money earned
+    cut: int                       // plants cut
+    golden_cut: int
+    sales: int
+}
+
+ledger() -> *Ledger {
+    l = heap.new(Ledger)
+    l.money = 0.0
+    l.xp = 0
+    l.level = 1
+    l.points = 0
+    l.grain = 0
+    l.gold = 0
+    l.cap = SACK_START
+    l.earned = 0.0
+    l.cut = 0
+    l.golden_cut = 0
+    l.sales = 0
+    return l
+}
+
+// ── The sack ───────────────────────────────────────────────────────────
+
+held(l: *Ledger) -> int { return l.grain + l.gold }
+room(l: *Ledger) -> int {
+    r = l.cap - held(l)
+    if r < 0 { return 0 }
+    return r
+}
+full(l: *Ledger) -> bool { return room(l) == 0 }
+fill_share(l: *Ledger) -> float {
+    if l.cap <= 0 { return 1.0 }
+    return (held(l) as float) / (l.cap as float)
+}
+
+// Into the sack, as much as there is room for: what was taken.
+add_grain(l: *Ledger, n: int, golden: bool) -> int {
+    take = n
+    if take > room(l) { take = room(l) }
+    if take < 0 { take = 0 }
+    if golden { l.gold = l.gold + take } else { l.grain = l.grain + take }
+    return take
+}
+
+// ── Prices and selling ─────────────────────────────────────────────────
+
+grain_price() -> float { return WHEAT_PRICE }
+golden_price() -> float { return WHEAT_PRICE * GOLDEN_MUL }
+
+sack_value(l: *Ledger) -> float {
+    return (l.grain as float) * grain_price() + (l.gold as float) * golden_price()
+}
+
+// XP needed to go from `level` to the next: about a level a $1,000 early on.
+xp_for_level(level: int) -> int {
+    lv = level - 1
+    if lv < 0 { lv = 0 }
+    return (120.0 * pow(1.35, lv as float) + 0.5) as int
+}
+
+// XP in; every level reached gives a skill point. How many levels it made.
+add_xp(l: *Ledger, n: int) -> int {
+    l.xp = l.xp + n
+    ups = 0
+    while l.level < 99 && l.xp >= xp_for_level(l.level) {
+        l.xp = l.xp - xp_for_level(l.level)
+        l.level = l.level + 1
+        l.points = l.points + 1
+        ups = ups + 1
+    }
+    return ups
+}
+
+// Money earned (a sale, a reward): counted, and its XP given.
+earn(l: *Ledger, amount: float) -> int {
+    l.money = l.money + amount
+    l.earned = l.earned + amount
+    return add_xp(l, (amount * XP_PER_DOLLAR + 0.5) as int)
+}
+
+// The whole sack poured into the trailer: what it paid.
+sell_sack(l: *Ledger) -> float {
+    paid = sack_value(l)
+    if held(l) == 0 { return 0.0 }
+    l.grain = 0
+    l.gold = 0
+    l.sales = l.sales + 1
+    _ups = earn(l, paid)
+    return paid
+}
+
+spend(l: *Ledger, amount: float) -> bool {
+    if amount > l.money { return false }
+    l.money = l.money - amount
+    return true
+}
+
+// ── Growing back ───────────────────────────────────────────────────────
+
+// A cut plant's growth after `seconds` more of growing, from `growth` (0
+// a shoot to 1 grown), in rain or not.
+regrow(growth: float, seconds: float, raining: bool) -> float {
+    pace = 1.0
+    if raining { pace = RAIN_GROWTH }
+    g = growth + seconds * pace / REGROW_WHEAT
+    if g > 1.0 { return 1.0 }
+    return g
+}
+
+// A whole number of dollars, with thousands set apart: 12,345.
+dollars(amount: float) -> string {
+    n = (amount + 0.5) as int
+    if n < 1000 { return "${n}" }
+    if n < 1000000 {
+        low = n % 1000
+        pad = ""
+        if low < 100 { pad = "0" }
+        if low < 10 { pad = "00" }
+        return "${n / 1000},${pad}${low}"
+    }
+    top = n / 1000000
+    mid = (n / 1000) % 1000
+    low = n % 1000
+    pm = ""
+    if mid < 100 { pm = "0" }
+    if mid < 10 { pm = "00" }
+    pl = ""
+    if low < 100 { pl = "0" }
+    if low < 10 { pl = "00" }
+    return "${top},${pm}${mid},${pl}${low}"
+}

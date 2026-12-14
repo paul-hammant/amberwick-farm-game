@@ -1,0 +1,159 @@
+// farm.scythe: the scythe in first person, held lower right (ae3d.viewmodel,
+// docs/viewmodel.md): drawn in front of the world on its own lens, lagging
+// the eye's turns, bobbing with the walk, dipping on a landing. A swing is
+// the original's (src/farmer/tools.js): a wind-up back to the right for the
+// first quarter, the stroke across to the left, and back to rest; the cut
+// lands 44% of the way through it.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.loader
+import ae3d.viewmodel
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+
+const WIND_SHARE = 0.24        // of the swing, winding up
+const STROKE_SHARE = 0.33      // the stroke
+const CUT_AT = 0.44            // where in the swing the blade meets the crop
+
+struct Scythe {
+    vm: ptr                    // *ViewModel
+    swing_t: float             // seconds into the swing, < 0 at rest
+    swing_len: float           // this swing's seconds
+    cut_done: bool
+    stage: int                 // 0 rest, 1 wind, 2 stroke, 3 back
+}
+
+// (unused) A box in the hand's space: centred at (x, y, z), w x h x d, turned
+// (pitch, yaw, roll) degrees, coloured.
+part(x: float, y: float, z: float, w: float, h: float, d: float, pitch: float, yaw: float, roll: float,
+     r: float, g: float, b: float) -> *Model {
+    m = loader.cube(1.0)
+    core.model_set_scale(m, w, h, d)
+    core.model_set_position(m, x, y, z)
+    core.model_set_rotation(m, core.quat_from_euler(pitch, yaw, roll))
+    core.model_matte(m, r, g, b)
+    core.model_set_casts_shadow(m, false)
+    return m
+}
+
+// A bar from a to b in the hand's space, `thick` by `wide` across, its long
+// side along a-b, `wide` turned by `roll` about it.
+seg(a: Vec3, b: Vec3, thick: float, wide: float, roll: float, r: float, g: float, bl: float) -> *Model {
+    d = core.v3_sub(b, a)
+    len = core.v3_len(d)
+    m = loader.cube(1.0)
+    core.model_set_scale(m, wide, thick, len)
+    c = core.v3_mul(core.v3_add(a, b), 0.5)
+    core.model_set_position(m, c.x, c.y, c.z)
+    yaw = core.atan2_of(0.0 - d.x, 0.0 - d.z)
+    pitch = core.atan2_of(d.y, core.sqrt_of(d.x * d.x + d.z * d.z))
+    qy = core.quat_rotate(yaw, core.vec3(0.0, 1.0, 0.0))
+    qx = core.quat_rotate(pitch, core.vec3(1.0, 0.0, 0.0))
+    qz = core.quat_rotate(roll, core.vec3(0.0, 0.0, 1.0))
+    core.model_set_rotation(m, core.quat_mul(qy, core.quat_mul(qx, qz)))
+    core.model_matte(m, r, g, bl)
+    core.model_set_casts_shadow(m, false)
+    return m
+}
+
+v(x: float, y: float, z: float) -> Vec3 { return core.vec3(x, y, z) }
+
+scythe(e: *Engine) -> *Scythe {
+    s = heap.new(Scythe)
+    s.swing_t = 0.0 - 1.0
+    s.swing_len = 0.42
+    s.cut_done = true
+    s.stage = 0
+    hand = v(0.36, 0.0 - 0.30, 0.0 - 0.42)
+    collar_at = v(0.20, 0.0 - 0.36, 0.0 - 1.02)
+    // the snath: dark stained beech from the right hand forward to the blade
+    snath = seg(v(0.46, 0.0 - 0.36, 0.0 - 0.18), collar_at, 0.036, 0.036, 0.0, 0.12, 0.075, 0.035)
+    // the grip under the hand, sticking out to the left, and its leather wrap
+    grip = seg(hand, v(0.24, 0.0 - 0.26, 0.0 - 0.46), 0.03, 0.03, 0.0, 0.08, 0.05, 0.022)
+    wrap = seg(v(0.40, 0.0 - 0.33, 0.0 - 0.33), v(0.37, 0.0 - 0.34, 0.0 - 0.45), 0.048, 0.048, 0.0, 0.035, 0.024, 0.014)
+    // the glove round the grip, and the khaki sleeve coming in from the right
+    glove = seg(v(0.40, 0.0 - 0.31, 0.0 - 0.38), v(0.33, 0.0 - 0.29, 0.0 - 0.45), 0.07, 0.09, 0.3, 0.55, 0.34, 0.14)
+    sleeve = seg(v(0.62, 0.0 - 0.50, 0.0 - 0.12), v(0.42, 0.0 - 0.34, 0.0 - 0.36), 0.10, 0.11, 0.2, 0.14, 0.11, 0.05)
+    collar = seg(core.v3_add(collar_at, v(0.0, 0.0, 0.03)), core.v3_add(collar_at, v(0.0, 0.0, 0.0 - 0.04)), 0.05, 0.06, 0.0, 0.22, 0.23, 0.25)
+    vm = viewmodel.viewmodel(e) {
+        lens(62.0, 0.02)
+        hold(snath)
+        hold(grip)
+        hold(wrap)
+        hold(glove)
+        hold(sleeve)
+        hold(collar)
+        sway(1.0, 6.0)
+        bob(0.016, 0.8)
+        drift(0.03, 0.05)
+        dip(0.03)
+        pose("rest", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        pose("wind", 0.10, 0.06, 0.05, 6.0, 0.0 - 34.0, 0.0 - 12.0)
+        pose("cut", 0.0 - 0.16, 0.0 - 0.04, 0.0 - 0.05, 0.0 - 4.0, 58.0, 16.0)
+    }
+    // the blade: a curve of steel from the collar sweeping left, its body
+    // dark, a bright edge along its inside
+    prev = collar_at
+    k = 1
+    while k <= 9 {
+        t = (k as float) / 9.0
+        x = 0.20 - 0.62 * t
+        z = 0.0 - 1.02 + 0.22 * sin(t * 2.9) - 0.06 * t
+        y = 0.0 - 0.36 + 0.05 * t
+        here = v(x, y, z)
+        wide = 0.085 * (1.0 - 0.7 * t * t) + 0.01
+        body = seg(prev, here, 0.012, wide, 0.0, 0.34, 0.33, 0.32)
+        edge_off = v(0.0, 0.0, wide * 0.48)
+        edge = seg(core.v3_add(prev, edge_off), core.v3_add(here, edge_off), 0.011, 0.014, 0.0, 0.88, 0.90, 0.92)
+        viewmodel.hold(vm, body)
+        viewmodel.hold(vm, edge)
+        prev = here
+        k = k + 1
+    }
+    s.vm = vm as ptr
+    return s
+}
+
+swinging(s: *Scythe) -> bool { return s.swing_t >= 0.0 }
+
+// Start a swing of `seconds`; false while one is going.
+swing(s: *Scythe, seconds: float) -> bool {
+    if swinging(s) { return false }
+    s.swing_t = 0.0
+    s.swing_len = seconds
+    s.cut_done = false
+    s.stage = 1
+    viewmodel.viewmodel_go(s.vm as *ViewModel, "wind", seconds * WIND_SHARE)
+    return true
+}
+
+// A frame of the swing: true the frame the blade meets the crop.
+step(s: *Scythe, delta: float) -> bool {
+    if !swinging(s) { return false }
+    vm = s.vm as *ViewModel
+    s.swing_t = s.swing_t + delta
+    share = s.swing_t / s.swing_len
+    if s.stage == 1 && share >= WIND_SHARE {
+        s.stage = 2
+        viewmodel.viewmodel_go(vm, "cut", s.swing_len * STROKE_SHARE)
+    }
+    if s.stage == 2 && share >= WIND_SHARE + STROKE_SHARE {
+        s.stage = 3
+        viewmodel.viewmodel_go(vm, "rest", s.swing_len * (1.0 - WIND_SHARE - STROKE_SHARE))
+    }
+    hit = false
+    if !s.cut_done && share >= CUT_AT {
+        s.cut_done = true
+        hit = true
+        viewmodel.viewmodel_kick(vm, 0.015, 0.0 - 2.0)      // the little dip as it bites
+    }
+    if share >= 1.0 {
+        s.swing_t = 0.0 - 1.0
+        s.stage = 0
+    }
+    return hit
+}
+
+set_visible(s: *Scythe, on: bool) { viewmodel.viewmodel_set_visible(s.vm as *ViewModel, on) }

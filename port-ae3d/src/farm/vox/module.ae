@@ -17,6 +17,8 @@ import std.list
 import ae3d.core
 import ae3d.engine
 import ae3d.loader
+import ae3d.physics
+import ae3d.behaviour
 
 extern pow(x: float, y: float) -> float
 extern sin(x: float) -> float
@@ -41,6 +43,7 @@ struct VoxPart {
 
 struct VoxBoxes {
     parts: ptr          // list of *VoxPart
+    solids: ptr         // list of *VoxPart: boxes the world collides with
     jitter: float
 }
 
@@ -68,6 +71,7 @@ channel(hex: int, shift: int) -> float {
 vox_new() -> ptr {
     v = heap.new(VoxBoxes)
     v.parts = list.new()
+    v.solids = list.new()
     v.jitter = 0.10
     return v as ptr
 }
@@ -80,6 +84,12 @@ vox_free(p: ptr) {
         k = k + 1
     }
     list.free(v.parts)
+    k = 0
+    while k < list.size(v.solids) {
+        heap.free(list.get_raw(v.solids, k) as *VoxPart)
+        k = k + 1
+    }
+    list.free(v.solids)
     heap.free(v)
 }
 
@@ -131,6 +141,27 @@ box_turned(_ctx: ptr, x: float, y: float, z: float, w: float, h: float, d: float
 // A box centred on (x, y, z), turned about x, then y, then z: a roof slope.
 box_rot(_ctx: ptr, x: float, y: float, z: float, w: float, h: float, d: float, hex: int, rx: float, ry: float, rz: float) {
     add(_ctx as *VoxBoxes, KIND_CUBE, x, y, z, w, h, d, turn_xyz(rx, ry, rz), hex)
+}
+
+// A box the world collides with, drawn or not: standing on y, turned ry.
+solid(_ctx: ptr, x: float, y: float, z: float, w: float, h: float, d: float, ry: float) {
+    v = _ctx as *VoxBoxes
+    p = heap.new(VoxPart)
+    p.kind = KIND_CUBE
+    p.x = x
+    p.y = y + h * 0.5
+    p.z = z
+    p.sx = w
+    p.sy = h
+    p.sz = d
+    p.q = turn_y(ry)
+    list.add_raw(v.solids, p as ptr)
+}
+
+// A box that is drawn and collided with: a wall.
+wall(_ctx: ptr, x: float, y: float, z: float, w: float, h: float, d: float, hex: int) {
+    box(_ctx, x, y, z, w, h, d, hex)
+    solid(_ctx, x, y, z, w, h, d, 0.0)
 }
 
 // An upright cylinder standing on y, `r` round and `h` tall.
@@ -209,6 +240,19 @@ builder model(e: *Engine, name: string) with vox_new -> *VoxModel {
     out.count = list.size(v.parts)
     out.cubes = instanced(e, loader.cube(1.0), v, KIND_CUBE, name) as ptr
     out.cyls = instanced(e, loader.cylinder(1.0, 0.5, 10), v, KIND_CYL, "${name} round") as ptr
+    // each solid a static body of its own, a box collider about its middle
+    if physics.of(e) != null {
+        k = 0
+        while k < list.size(v.solids) {
+            p = list.get_raw(v.solids, k) as *VoxPart
+            o = engine.object(e, "${name} solid", null)
+            behaviour.object_set_position(o, core.vec3(p.x, p.y, p.z))
+            behaviour.object_set_rotation(o, p.q)
+            _rb = physics.rigidbody(o, physics.STATIC)
+            _sh = physics.box_collider(o, core.vec3(p.sx * 0.5, p.sy * 0.5, p.sz * 0.5), physics.material(0.6, 0.0))
+            k = k + 1
+        }
+    }
     vox_free(_builder)
     return out
 }

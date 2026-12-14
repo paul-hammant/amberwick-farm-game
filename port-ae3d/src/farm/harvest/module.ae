@@ -1,0 +1,332 @@
+// farm.harvest: cutting, the grain that flies and lies, gathering it, and
+// the crop growing back.
+//
+// - A swing asks the field's model which clumps its arc reaches
+//   (overlap.model with overlap.cone: each instance its own, nearest first)
+//   and cuts the ripe ones standing: each clump's instance data set to a
+//   stubble, only its range sent (docs/instance-uploads.md).
+// - Each cut throws grain, seed and straw bits along the arc: the engine's
+//   GPU particles (gpu(true)), born along a path laid over the swing and
+//   left lying where they land, then fading.
+// - The grain lies as loose specks (an instanced model of little boxes, a
+//   speck a grain) round where each plant fell, until gathered.
+// - Gathering takes the specks near the aim and the feet into the sack,
+//   streaming them up into it (a second emitter pulled to the sack).
+// - A cut clump is stubble for a while, then a green shoot that ripens to
+//   gold over 210 s (farm.rules.regrow), faster in rain.
+
+import std.list
+import farm.crops (Field)
+import farm.rules (Ledger)
+import ae3d.core
+import ae3d.engine
+import ae3d.overlap
+import ae3d.overlap (Overlaps)
+import ae3d.particles
+import ae3d.loader
+import farm.crops
+import farm.land
+import farm.rules
+
+extern calloc(count: int, size: int) -> ptr
+extern free(p: ptr)
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern sqrt(x: float) -> float
+
+const LOOSE_CAP = 6000         // specks lying at once
+const STUBBLE_SECONDS = 12.0   // a cut clump's stubble before the shoot shows
+const BITS = 200000            // flying bits at most, the brief's
+const BITS_A_PLANT = 70        // bits thrown for each plant cut
+const REGROW_TICK = 0.5        // seconds between regrowth passes
+const CUT_CAP = 65536          // cut clumps growing back at once
+
+struct Harvest {
+    hits: ptr                  // *Overlaps
+    bits: ptr                  // *Emitter, the flying bits
+    stream: ptr                // *Emitter, grain streaming into the sack
+    specks: ptr                // *Model, the loose grain
+    loose: ptr                 // float[LOOSE_CAP * 4]: x, y, z, 1 lying (2 golden), 0 gone
+    loose_count: int
+    cursor: int
+    cut_codes: ptr             // int[CUT_CAP]: cut clumps, field index * 65536 + clump
+    cut_time: ptr              // float[CUT_CAP]: seconds since each was cut
+    cut_count: int
+    regrow_clock: float
+    seed: int
+    last_cut: int              // plants the last swing cut
+    last_golden: int
+}
+
+var g_seed = 4242
+
+rnd(h: *Harvest) -> float {
+    h.seed = (h.seed * 1103515245 + 12345) & 2147483647
+    return (h.seed as float) / 2147483648.0
+}
+
+harvest(e: *Engine) -> *Harvest {
+    h = heap.new(Harvest)
+    h.seed = 991
+    h.hits = overlap.overlaps(512) {
+        overlap_statics(false)
+    } as ptr
+    h.bits = particles.emitter(e, BITS) {
+        gpu(true)
+        position(0.0, 0.0, 0.0)
+        direction(0.0, 1.0, 0.0, 55.0)
+        rate(0.0)
+        speed(1.2, 4.2)
+        life(2.2, 4.5)
+        gravity(0.0, 0.0 - 9.81, 0.0)
+        drag(0.9)
+        wind(0.5)
+        ground(0.02)
+        land(particles.LAND_STOP, 0.2, 0.8)
+        size(0.024, 0.02)
+        size_vary(0.6)
+        spin(0.0 - 14.0, 14.0)
+        colour_over_life(0.0, 0.72, 0.50, 0.16, 1.0)
+        colour_over_life(0.7, 0.58, 0.40, 0.14, 1.0)
+        colour_over_life(1.0, 0.45, 0.33, 0.14, 0.0)
+        path_radius(0.35)
+    } as ptr
+    h.stream = particles.emitter(e, 20000) {
+        gpu(true)
+        position(0.0, 0.0, 0.0)
+        direction(0.0, 1.0, 0.0, 35.0)
+        rate(0.0)
+        speed(2.5, 4.0)
+        life(0.35, 0.55)
+        gravity(0.0, 0.0 - 4.0, 0.0)
+        drag(0.5)
+        size(0.035, 0.02)
+        spin(0.0 - 10.0, 10.0)
+        colour_over_life(0.0, 1.0, 0.82, 0.40, 1.0)
+        colour_over_life(1.0, 1.0, 0.86, 0.45, 0.0)
+        path_radius(0.15)
+    } as ptr
+    // the loose grain: little flat boxes, a speck a grain
+    m = loader.cube(1.0)
+    core.model_set_name(m, "Loose grain")
+    core.model_matte(m, 1.0, 1.0, 1.0)
+    core.model_set_casts_shadow(m, false)
+    _i = core.model_enable_instancing(m, LOOSE_CAP)
+    _c = core.model_enable_instance_colors(m)
+    k = 0
+    while k < LOOSE_CAP {
+        core.model_set_instance_transform(m, k, core.vec3(0.0, 0.0 - 50.0, 0.0), core.vec3(0.0, 0.0, 0.0), core.quat_from_euler(0.0, 0.0, 0.0))
+        k = k + 1
+    }
+    engine.engine_add_model(e, m)
+    h.specks = m as ptr
+    h.loose = calloc(LOOSE_CAP * 4, 8)
+    h.loose_count = 0
+    h.cursor = 0
+    h.cut_codes = calloc(CUT_CAP, 8)
+    h.cut_time = calloc(CUT_CAP, 8)
+    h.cut_count = 0
+    _f = particles.attractor(h.stream, 0.0, 0.0 - 100.0, 0.0, 10.0, 40.0)
+    h.regrow_clock = 0.0
+    h.last_cut = 0
+    h.last_golden = 0
+    return h
+}
+
+// ── The loose grain ────────────────────────────────────────────────────
+
+drop_speck(h: *Harvest, x: float, z: float, golden: bool) {
+    loose = h.loose as float[]
+    // the next free slot from the cursor; full, the oldest goes
+    k = 0
+    slot = h.cursor
+    while k < LOOSE_CAP {
+        if loose[slot * 4 + 3] == 0.0 { break }
+        slot = (slot + 1) % LOOSE_CAP
+        k = k + 1
+    }
+    if loose[slot * 4 + 3] == 0.0 { h.loose_count = h.loose_count + 1 }
+    h.cursor = (slot + 1) % LOOSE_CAP
+    y = land.ground_at(x, z) + 0.012
+    loose[slot * 4] = x
+    loose[slot * 4 + 1] = y
+    loose[slot * 4 + 2] = z
+    loose[slot * 4 + 3] = 1.0
+    if golden { loose[slot * 4 + 3] = 2.0 }
+    m = h.specks as *Model
+    turn = core.quat_from_euler(0.0, rnd(h) * 6.283, (rnd(h) - 0.5) * 0.6)
+    s = 0.8 + rnd(h) * 0.5
+    core.model_set_instance_transform(m, slot, core.vec3(x, y, z), core.vec3(0.07 * s, 0.022, 0.035 * s), turn)
+    tone = 0.85 + rnd(h) * 0.3
+    if golden {
+        core.model_set_instance_color(m, slot, 1.6, 1.15, 0.30)
+    } else {
+        core.model_set_instance_color(m, slot, 0.80 * tone, 0.56 * tone, 0.20 * tone)
+    }
+}
+
+lift_speck(h: *Harvest, slot: int) {
+    loose = h.loose as float[]
+    loose[slot * 4 + 3] = 0.0
+    h.loose_count = h.loose_count - 1
+    core.model_set_instance_transform(h.specks as *Model, slot, core.vec3(0.0, 0.0 - 50.0, 0.0), core.vec3(0.0, 0.0, 0.0), core.quat_from_euler(0.0, 0.0, 0.0))
+}
+
+loose_count(h: *Harvest) -> int { return h.loose_count }
+
+// ── Cutting ────────────────────────────────────────────────────────────
+
+// A swing from the feet at `at`, facing `ahead` (level), reaching `reach`
+// metres over `half` radians either side: the field's ripe standing clumps
+// in it cut. How many fell.
+swing(h: *Harvest, f: *Field, field_index: int, at: Vec3, ahead: Vec3, reach: float, half: float, l: *Ledger) -> int {
+    hits = h.hits as *Overlaps
+    apex = core.vec3(at.x, at.y + 0.45, at.z)
+    axis = core.v3_normalize(core.vec3(ahead.x, 0.0, ahead.z))
+    // the candidates are the instances the cone touches (each its bounding
+    // sphere, about 0.6 m round); a plant falls when its foot is in the arc
+    cone = overlap.cone(apex, axis, half, reach)
+    n = overlap.model(hits, f.model as *Model, cone)
+    fell = 0
+    golden = 0
+    k = 0
+    while k < n {
+        i = overlap.hit_instance(hits, k)
+        in_arc = false
+        if i >= 0 {
+            fx = crops.foot_x(f, i)
+            fz = crops.foot_z(f, i)
+            in_arc = overlap.point_distance(cone, core.vec3(fx, apex.y, fz)) <= 0.0
+        }
+        if in_arc && crops.cut(f, i) < 0.5 && crops.growth(f, i) >= 0.95 {
+            gold = crops.golden(f, i)
+            crops.set_clump(f, i, 0.0, 0.0, 1.0)
+            if h.cut_count < CUT_CAP {
+                (h.cut_codes as int[])[h.cut_count] = field_index * 65536 + i
+                (h.cut_time as float[])[h.cut_count] = 0.0
+                h.cut_count = h.cut_count + 1
+            }
+            fell = fell + 1
+            x = crops.foot_x(f, i)
+            z = crops.foot_z(f, i)
+            // the grain lies round where it fell, thrown a little forward
+            drop_speck(h, x + (rnd(h) - 0.5) * 0.6 + axis.x * 0.3, z + (rnd(h) - 0.5) * 0.6 + axis.z * 0.3, gold)
+            if gold { golden = golden + 1 }
+        }
+        k = k + 1
+    }
+    l.cut = l.cut + fell
+    l.golden_cut = l.golden_cut + golden
+    h.last_cut = fell
+    h.last_golden = golden
+    if fell > 0 {
+        // the bits along the arc, from the right of the swing to its left
+        em = h.bits as *Emitter
+        particles.clear_path(em)
+        right = core.vec3(0.0 - axis.z, 0.0, axis.x)
+        s = 0
+        while s <= 6 {
+            a = half - 2.0 * half * (s as float) / 6.0
+            d = core.v3_add(core.v3_mul(axis, cos(a) * reach * 0.75), core.v3_mul(right, sin(a) * reach * 0.75))
+            px = at.x + d.x
+            pz = at.z + d.z
+            particles.path_point(em as ptr, px, land.ground_at(px, pz) + 0.7, pz)
+            s = s + 1
+        }
+        particles.set_direction(em, core.vec3(axis.x * 0.5, 1.0, axis.z * 0.5), 60.0)
+        particles.burst(em, fell * BITS_A_PLANT)
+    }
+    return fell
+}
+
+// ── Gathering ──────────────────────────────────────────────────────────
+
+// Up to `most` specks within `radius` of `aim` or of `feet` into the sack,
+// streaming toward `sack_at`. How many went in.
+gather(h: *Harvest, aim: Vec3, feet: Vec3, radius: float, most: int, sack_at: Vec3, l: *Ledger) -> int {
+    if most <= 0 || rules.full(l) || h.loose_count == 0 { return 0 }
+    loose = h.loose as float[]
+    em = h.stream as *Emitter
+    particles.clear_path(em)
+    r2 = radius * radius
+    took = 0
+    k = 0
+    while k < LOOSE_CAP && took < most {
+        state = loose[k * 4 + 3]
+        if state > 0.0 {
+            x = loose[k * 4]
+            z = loose[k * 4 + 2]
+            da = (x - aim.x) * (x - aim.x) + (z - aim.z) * (z - aim.z)
+            df = (x - feet.x) * (x - feet.x) + (z - feet.z) * (z - feet.z)
+            if da < r2 || df < r2 {
+                if rules.add_grain(l, 1, state > 1.5) == 0 { break }
+                if took < 12 { particles.path_point(em as ptr, x, loose[k * 4 + 1] + 0.05, z) }
+                lift_speck(h, k)
+                took = took + 1
+            }
+        }
+        k = k + 1
+    }
+    if took > 0 {
+        // up and toward the sack, the attractor drawing them in
+        particles.move_force(em, 0, sack_at.x, sack_at.y, sack_at.z)
+        particles.set_direction(em, core.vec3(0.0, 1.0, 0.0), 30.0)
+        particles.burst(em, took * 3)
+    }
+    return took
+}
+
+// ── Growing back ───────────────────────────────────────────────────────
+
+// The cut clumps of every field grown on by `seconds`: a stubble for its
+// first STUBBLE_SECONDS, then a shoot ripening to gold.
+grow(h: *Harvest, fields: ptr, seconds: float, raining: bool) {
+    h.regrow_clock = h.regrow_clock + seconds
+    if h.regrow_clock < REGROW_TICK { return }
+    step = h.regrow_clock
+    h.regrow_clock = 0.0
+    times = h.cut_time as float[]
+    codes = h.cut_codes as int[]
+    k = 0
+    while k < h.cut_count {
+        code = codes[k]
+        f = list.get_raw(fields, code / 65536) as *Field
+        i = code % 65536
+        t = times[k] + step
+        times[k] = t
+        if t < STUBBLE_SECONDS {
+            k = k + 1
+            continue
+        }
+        g = rules.regrow(crops.growth(f, i), step, raining)
+        ripe = 0.0
+        if g > 0.55 { ripe = (g - 0.55) / 0.45 }
+        if g >= 1.0 {
+            // grown: gold again, maybe golden this time, and off the list
+            r = 0.88 + 0.12 * rnd(h)
+            if (rnd(h) * (rules.GOLDEN_ODDS as float)) < 1.0 { r = 2.0 }
+            crops.set_clump(f, i, r, 1.0, 0.0)
+            last = h.cut_count - 1
+            codes[k] = codes[last]
+            times[k] = times[last]
+            h.cut_count = last
+            continue
+        }
+        crops.set_clump(f, i, ripe, g, 0.0)
+        k = k + 1
+    }
+}
+
+// Every cut clump grown at once (a night's sleep, the debug start).
+grow_all(h: *Harvest, fields: ptr) {
+    times = h.cut_time as float[]
+    k = 0
+    while k < h.cut_count {
+        times[k] = STUBBLE_SECONDS + 1000.0
+        k = k + 1
+    }
+    h.regrow_clock = REGROW_TICK
+    grow(h, fields, 1000.0, false)
+}
+
+cut_waiting(h: *Harvest) -> int { return h.cut_count }

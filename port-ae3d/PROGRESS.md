@@ -75,7 +75,41 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
   AMBERWICK_CROP_LODS=0, AMBERWICK_CROP_SHADOWS=0, AMBERWICK_SHEEN.
 - Not yet: the other five crops (phase 5 with buying fields).
 
+## Phase 4: the core loop (done, pending a hands-on feel pass)
+
+- `farm.player`: a character controller on the height field, stopped by the
+  yard's walls and fences (`vox` solids: walls, footprints, fence rails);
+  mouse look (a click locks it, Escape lets go; the arrow keys turn too),
+  W/A/S/D where the eyes look, Shift runs (8 m/s), Space jumps (~1 m); its
+  pusher parts the wheat.
+- `farm.scythe`: the scythe on `ae3d.viewmodel`, lower right, swaying,
+  bobbing and dipping; a swing is wind-up, stroke, back (0.42 s), the cut at
+  44% with a small dip.
+- `farm.harvest`: the swing asks the field's model (`overlap.model` with
+  `overlap.cone`) and cuts the ripe standing clumps whose feet are in the
+  arc (2.3 m, +-0.9 rad: about 14 plants a swing); their instance data set
+  to stubble, ranges only. Bits fly along the arc (GPU particles, 200,000
+  slots, landing and lying, fading). Loose grain lies as instanced specks
+  (6,000) until gathered; gathering (right button) takes those within
+  3.2 m of the aim and the feet at 60 a second, streaming into the sack (a
+  second emitter pulled by an attractor). Cut clumps are stubble 12 s,
+  then green shoots that ripen to gold over 210 s (golden ears again 1 in
+  400).
+- Selling: an `ae3d.usable` action at the trailer ("E Sell grain +$312"),
+  the money counting up, coin ticks, the pour.
+- `farm.sound` (`ae3d.synth`): wind bed, swoosh, crunch (lower for more
+  plants), rising gather pops, FM coin ticks and chimes, the pour.
+- `farm.gamehud` (`ae3d.hudvg`): money panel and sack bar (flashing when
+  full), prompt pill, big-swing count, toasts, centre dot.
+- `farm.rules` + tests/test_rules.ae (30 checks): prices, sack capacity,
+  selling, XP and levels, regrowth, money text. `./run_tests.sh` runs them.
+- Demos: `AMBERWICK_DEMO=1` cuts and gathers on its own, `=2` sells a full
+  sack at the trailer. Shots: shots/p4-demo, p4-swing, p4-sell, p4-regrow.
+- To check by hand: the feel of the swing, the mouse look, the sounds
+  (heard by no one yet: the Mac's volume was down).
+
 ## Next
 
-Phase 4: the core loop (farmer, scythe view-model, cone cut, grain bits,
-gather into the sack, sell at the trailer, money HUD, regrowth, sounds).
+Phase 5: progression (shop, sack/cart upgrades, XP and levels in the HUD,
+the skill tree, buying fields with all six crops, the journal, milestones,
+the next-goal chip).

@@ -1,0 +1,159 @@
+// farm.player: the farmer on foot, first person. A character controller
+// (physics.character_controller) walks the height field and is stopped by
+// the yard's walls and fences; the mouse looks (locked by a click, Escape
+// lets it go; the arrow keys turn it too, so it works without a lock);
+// W/A/S/D walk where the eyes look, Shift runs, Space jumps. The original's
+// numbers (src/farmer/env.js BASE): eye 1.7 m, walk 4.2 m/s, run 8, radius
+// 0.42 m, a jump about a metre high. Its pusher parts the crops round its feet.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.behaviour
+import ae3d.input
+import ae3d.platform
+import ae3d.physics
+import farm.land
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern sqrt(x: float) -> float
+
+const EYE = 1.7
+const WALK = 4.2
+const RUN = 8.0
+const JUMP = 4.5               // m/s at the world's 9.81: about the original's metre
+const RADIUS = 0.42
+const LOOK_RATE = 0.0025       // radians a pixel of mouse
+const TURN_RATE = 2.2          // radians a second on the arrow keys
+
+struct Player {
+    body: ptr                  // *GameObject
+    ctl: ptr                   // *CharacterController
+    push: ptr                  // *Pusher
+    yaw: float                 // 0 along -z, growing to the left
+    pitch: float
+    speed: float               // over the ground, m/s, this frame
+    jumped: bool
+    locked: bool
+    scripted: bool             // a run without a keyboard (AE3D_FRAMES)
+    eye: Vec3
+    look: Vec3
+    sensitivity: float
+}
+
+player(e: *Engine, eye: Vec3, look_at: Vec3) -> *Player {
+    p = heap.new(Player)
+    feet = core.vec3(eye.x, land.ground_at(eye.x, eye.z) + 0.05, eye.z)
+    o = engine.object(e, "Farmer", null)
+    behaviour.object_set_position(o, feet)
+    p.body = o as ptr
+    p.ctl = physics.character_controller(o, RADIUS, 1.8) as ptr
+    d = core.v3_sub(look_at, eye)
+    p.yaw = core.atan2_of(0.0 - d.x, 0.0 - d.z)
+    level = sqrt(d.x * d.x + d.z * d.z)
+    p.pitch = core.atan2_of(d.y, level)
+    p.speed = 0.0
+    p.jumped = false
+    p.locked = false
+    p.scripted = core.env_int("AE3D_FRAMES", 0) > 0
+    p.eye = eye
+    p.look = core.vec3(0.0, 0.0, 0.0 - 1.0)
+    p.sensitivity = 1.0
+    p.push = core.pusher(feet.x, feet.y, feet.z) {
+        pusher_reach(1.1)
+        pusher_strength(1.0)
+        pusher_recover(1.5)
+    } as ptr
+    keys = engine.engine_input(e)
+    input.bind_axis(keys, "walk", platform.KEY_W, platform.KEY_S)
+    input.bind_axis(keys, "strafe", platform.KEY_A, platform.KEY_D)
+    input.bind_axis(keys, "turn", platform.KEY_LEFT, platform.KEY_RIGHT)
+    input.bind_axis(keys, "tilt", platform.KEY_UP, platform.KEY_DOWN)
+    input.bind_key(keys, "run", platform.KEY_LEFT_SHIFT)
+    input.bind_key(keys, "jump", platform.KEY_SPACE)
+    input.bind_key(keys, "unlock", platform.KEY_ESCAPE)
+    return p
+}
+
+feet(p: *Player) -> Vec3 { return behaviour.object_position(p.body as *GameObject) }
+
+// Forward along the ground, a unit vector.
+forward(p: *Player) -> Vec3 { return core.vec3(0.0 - sin(p.yaw), 0.0, 0.0 - cos(p.yaw)) }
+
+lock(p: *Player, e: *Engine, on: bool) {
+    if p.scripted { return }
+    p.locked = on
+    mode = platform.CURSOR_NORMAL
+    if on { mode = platform.CURSOR_DISABLED }
+    platform.window_set_cursor_mode(engine.engine_window(e), mode)
+}
+
+// A frame: looked, walked, the eyes and the camera put where they are.
+step(p: *Player, e: *Engine, delta: float) {
+    keys = engine.engine_input(e)
+    c = p.ctl as *CharacterController
+    if !p.scripted {
+        if p.locked {
+            p.yaw = p.yaw - input.mouse_dx(keys) * LOOK_RATE * p.sensitivity
+            p.pitch = p.pitch - input.mouse_dy(keys) * LOOK_RATE * p.sensitivity
+            if input.pressed(keys, "unlock") { lock(p, e, false) }
+        }
+        p.yaw = p.yaw - input.axis(keys, "turn") * TURN_RATE * delta
+        p.pitch = p.pitch + input.axis(keys, "tilt") * TURN_RATE * 0.6 * delta
+    }
+    if p.pitch > 1.48 { p.pitch = 1.48 }
+    if p.pitch < 0.0 - 1.48 { p.pitch = 0.0 - 1.48 }
+
+    ahead = 0.0
+    side = 0.0
+    run = false
+    jump_now = false
+    if !p.scripted {
+        ahead = input.axis(keys, "walk")
+        side = input.axis(keys, "strafe")
+        run = input.held(keys, "run")
+        jump_now = input.held(keys, "jump")
+    }
+    f = forward(p)
+    wx = f.x * ahead + f.z * side
+    wz = f.z * ahead - f.x * side
+    len = sqrt(wx * wx + wz * wz)
+    if len > 1.0 {
+        wx = wx / len
+        wz = wz / len
+    }
+    pace = WALK
+    if run { pace = RUN }
+    jump = 0.0
+    if jump_now && !p.jumped && physics.character_grounded(c) {
+        jump = JUMP
+        p.jumped = true
+    }
+    if !jump_now { p.jumped = false }
+    physics.character_move(c, core.vec3(wx * pace, 0.0, wz * pace), jump, delta)
+    v = physics.character_velocity(c)
+    p.speed = sqrt(v.x * v.x + v.z * v.z)
+
+    at = feet(p)
+    core.pusher_move(p.push as *Pusher, at.x, at.y, at.z)
+    p.eye = core.vec3(at.x, at.y + EYE, at.z)
+    cp = cos(p.pitch)
+    p.look = core.vec3(0.0 - sin(p.yaw) * cp, sin(p.pitch), 0.0 - cos(p.yaw) * cp)
+    cam = engine.engine_camera(e)
+    core.camera_set_position(cam, p.eye)
+    core.camera_look_at(cam, core.v3_add(p.eye, p.look))
+}
+
+// Where the eyes meet the ground within `reach` metres, or the point that
+// far along the look when they do not (looking up).
+aim(p: *Player, reach: float) -> Vec3 {
+    k = 0
+    while k < 24 {
+        t = reach * ((k + 1) as float) / 24.0
+        q = core.v3_add(p.eye, core.v3_mul(p.look, t))
+        if q.y <= land.ground_at(q.x, q.z) + 0.05 { return q }
+        k = k + 1
+    }
+    q = core.v3_add(p.eye, core.v3_mul(p.look, reach))
+    return core.vec3(q.x, land.ground_at(q.x, q.z), q.z)
+}

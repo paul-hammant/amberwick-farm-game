@@ -3,26 +3,59 @@
 //     ae build src/main.ae -o build/amberwick
 //     AE3D_ROOT=ext/ae3d ./build/amberwick
 //
-// Debug start: see farm.debug (AMBERWICK_ALL, _POS, _LOOK, _HOUR, _WEATHER).
+// Click to take the mouse, W/A/S/D to walk, Shift to run, Space to jump,
+// the left button swings the scythe, the right held gathers, E uses what
+// the prompt names (sell at the trailer). Escape lets the mouse go.
+//
+// Debug start (farm.debug): AMBERWICK_ALL, _POS, _LOOK, _HOUR, _WEATHER,
+// _FLY (the engine's fly camera), _DEMO (the farmer cuts and gathers on
+// its own), _SKIP.
 
+import std.list
 import ae3d.core
 import ae3d.engine
+import ae3d.input
+import ae3d.behaviour
+import ae3d.platform
 import ae3d.physics
+import ae3d.ribbons
 import ae3d.skypalette
+import ae3d.usable
+import ae3d.usable (Usables)
 import farm.land
 import farm.debug
 import farm.yard
 import farm.lanes
 import farm.crops
-import ae3d.ribbons
+import farm.rules
+import farm.player
+import farm.scythe
+import farm.harvest
+import farm.sound
+import farm.gamehud
 
 struct Farm {
     palette: ptr        // *Palette
     land: ptr           // *Land
     yard: ptr           // *Yard
+    fields: ptr         // list of *Field
     home: ptr           // *Field, the home wheat
-    push: ptr           // *Pusher, the player's
+    ledger: ptr         // *Ledger
+    player: ptr         // *Player, null when flying
+    scythe: ptr         // *Scythe
+    harvest: ptr        // *Harvest
+    sounds: ptr         // *Sounds
+    hud: ptr            // *GameHud
+    usables: ptr        // *Usables
+    sell: ptr           // *Action: sell at the trailer
     hour: float
+    time: float
+    demo: int
+    gather_acc: float
+    pop_wait: float
+    pouring: float
+    coins_left: int
+    coin_wait: float
 }
 
 var g_farm: ptr = null
@@ -74,14 +107,17 @@ start(state: ptr, go: *GameObject) {
     f.land = land.land(e) as ptr
     if !debug.skipped("yard") { f.yard = yard.yard(e) as ptr }
     if !debug.skipped("lanes") { lanes.lanes(e) }
-    if !debug.skipped("crops") { f.home = crops.wheat_field(e, 34.0, 8.0, 88.0, 56.0, 7200, "Home Wheat") as ptr }
-    // The player parts the wheat as they walk through it, and it stands
-    // again behind them over a second and a half.
-    f.push = core.pusher(0.0, 0.0, 0.0) {
-        pusher_reach(1.1)
-        pusher_strength(1.0)
-        pusher_recover(1.5)
-    } as ptr
+    f.fields = list.new()
+    if !debug.skipped("crops") {
+        f.home = crops.wheat_field(e, 34.0, 8.0, 88.0, 56.0, 7200, "Home Wheat") as ptr
+        list.add_raw(f.fields, f.home)
+    }
+    f.ledger = rules.ledger() as ptr
+    if debug.all_unlocked() { (f.ledger as *Ledger).money = 1000000.0 }
+    if f.demo == 2 {
+        _g = rules.add_grain(f.ledger as *Ledger, 188, false)
+        _o = rules.add_grain(f.ledger as *Ledger, 2, true)
+    }
 
     p = day_palette()
     skypalette.palette_apply(p, e, f.hour)
@@ -92,24 +128,151 @@ start(state: ptr, go: *GameObject) {
     core.camera_set_far(cam, 3000.0)
     at = debug.env_vec3("AMBERWICK_POS", core.vec3(0.0, 1.7, 18.0))
     look = debug.env_vec3("AMBERWICK_LOOK", core.vec3(14.0, 2.0, 0.0 - 11.0))
-    core.camera_set_position(cam, at)
-    core.camera_look_at(cam, look)
+    flying = core.env_int("AMBERWICK_FLY", 0) != 0 || at.y > land.ground_at(at.x, at.z) + 4.0
+    if flying {
+        engine.engine_set_camera_input(e, true)
+        core.camera_set_position(cam, at)
+        core.camera_look_at(cam, look)
+    } else {
+        f.player = player.player(e, at, look) as ptr
+        f.scythe = scythe.scythe(e) as ptr
+    }
+    f.harvest = harvest.harvest(e) as ptr
+    f.sounds = sound.sounds(e) as ptr
+    f.hud = gamehud.game_hud() as ptr
+
+    // the trailer: sell the sack there
+    u = usable.usables_new(4.0)
+    trailer = engine.object(e, "Trailer", null)
+    behaviour_place(trailer, core.vec3(3.0, 0.0, 5.0))
+    f.sell = usable.action(u, trailer, "E", "Sell grain") {
+        action_at(core.vec3(0.0, 1.0, 0.0))
+        action_reach(5.5)
+        action_angle(1.2)
+    } as ptr
+    f.usables = u as ptr
+
+    keys = engine.engine_input(e)
+    input.bind_mouse(keys, "swing", platform.MOUSE_LEFT)
+    input.bind_mouse(keys, "gather", platform.MOUSE_RIGHT)
+    input.bind_key(keys, "use", platform.KEY_E)
+}
+
+behaviour_place(o: *GameObject, at: Vec3) {
+    behaviour.object_set_position(o, at)
+}
+
+// The sack poured into the trailer: paid, the coins counted up, the pour heard.
+sell(f: *Farm) {
+    l = f.ledger as *Ledger
+    level_was = l.level
+    worth = rules.sack_value(l)
+    if worth <= 0.0 { return }
+    paid = rules.sell_sack(l)
+    s = f.sounds as *Sounds
+    sound.pour(s, 0.6)
+    f.coins_left = 6 + (paid / 60.0) as int
+    if f.coins_left > 24 { f.coins_left = 24 }
+    f.coin_wait = 0.25
+    gamehud.say(f.hud as *GameHud, "Sold for $${rules.dollars(paid)}")
+    if l.level > level_was {
+        sound.chime(s, 1.0)
+        gamehud.say(f.hud as *GameHud, "Level ${l.level}! A skill point to spend (Tab)")
+    }
 }
 
 update(state: ptr, go: *GameObject, delta: float) {
+    e = engine.of(go)
     f = g_farm as *Farm
     if f.palette == null { return }
+    f.time = f.time + delta
     ribbons.ribbons_advance(delta)
-    if f.push != null {
-        eye = engine.engine_camera(engine.of(go)).position
-        core.pusher_move(f.push as *Pusher, eye.x, land.ground_at(eye.x, eye.z), eye.z)
+    skypalette.palette_apply(f.palette as *Palette, e, f.hour)
+    l = f.ledger as *Ledger
+    h = f.harvest as *Harvest
+    s = f.sounds as *Sounds
+    keys = engine.engine_input(e)
+    harvest.grow(h, f.fields, delta, false)
+    sound.wind(s, 0.35 + 0.25 * core.sin_of(f.time * 0.13))
+
+    prompt_key = ""
+    prompt_label = ""
+    prompt_price = ""
+    hold = 0.0
+    if f.player != null {
+        p = f.player as *Player
+        sc = f.scythe as *Scythe
+        if !p.locked && !p.scripted && input.pressed(keys, "swing") {
+            player.lock(p, e, true)
+        } else {
+            want_swing = p.locked && input.held(keys, "swing")
+            if f.demo == 1 { want_swing = f.time > 1.0 && f.time < 3.4 }
+            if want_swing && scythe.swing(sc, rules.SWING_SECONDS) { sound.swoosh(s) }
+        }
+        player.step(p, e, delta)
+        if scythe.step(sc, delta) && f.home != null {
+            ahead = player.forward(p)
+            n = harvest.swing(h, f.home as *Field, 0, player.feet(p), ahead, rules.BLADE_REACH, rules.ARC_HALF, l)
+            sound.crunch(s, n)
+            gamehud.swing_count(f.hud as *GameHud, n)
+            if h.last_golden > 0 {
+                sound.chime(s, 1.5)
+                gamehud.say(f.hud as *GameHud, "A golden ear!")
+            }
+        }
+        // gathering: the grain near the aim and the feet, into the sack
+        gathering = (p.locked || p.scripted) && input.held(keys, "gather")
+        if f.demo == 1 { gathering = f.time > 3.0 }
+        if gathering {
+            f.gather_acc = f.gather_acc + delta * rules.GATHER_RATE
+            most = f.gather_acc as int
+            f.gather_acc = f.gather_acc - (most as float)
+            feet = player.feet(p)
+            sack_at = core.v3_add(feet, core.vec3(0.0, 1.0, 0.0))
+            took = harvest.gather(h, player.aim(p, 4.0), feet, rules.GATHER_RADIUS, most, sack_at, l)
+            f.pop_wait = f.pop_wait - delta
+            if took > 0 && f.pop_wait <= 0.0 {
+                sound.pop(s, rules.fill_share(l))
+                f.pop_wait = 0.07
+            }
+            if rules.full(l) && took == 0 && (f.hud as *GameHud).toast_t > 3.0 {
+                gamehud.say(f.hud as *GameHud, "The sack is full - sell it at the trailer")
+            }
+        }
+        // what is in reach to use
+        u = f.usables as *Usables
+        a = usable.focus(u, p.eye, p.look)
+        if a != null {
+            prompt_key = "E"
+            prompt_label = usable.action_label(a)
+            worth = rules.sack_value(l)
+            if a == (f.sell as *usable.Action) {
+                if worth > 0.0 { prompt_price = "+$${rules.dollars(worth)}" } else { prompt_label = "The sack is empty" }
+            }
+            using = input.held(keys, "use")
+            // AMBERWICK_DEMO=2: a full sack, sold at a second and a half
+            if f.demo == 2 { using = f.time > 1.5 && f.time < 1.7 }
+            if usable.hold(u, a, using, delta) && a == (f.sell as *usable.Action) { sell(f) }
+            hold = usable.hold_progress(u)
+        }
     }
-    skypalette.palette_apply(f.palette as *Palette, engine.of(go), f.hour)
+    // the coins of a sale, counted out
+    if f.coins_left > 0 {
+        f.coin_wait = f.coin_wait - delta
+        if f.coin_wait <= 0.0 {
+            sound.coin(s, 0.9 + 0.03 * ((f.coins_left % 7) as float))
+            f.coins_left = f.coins_left - 1
+            f.coin_wait = 0.06
+        }
+    }
+    gamehud.draw(f.hud as *GameHud, e, l, prompt_key, prompt_label, prompt_price, hold, false, delta)
 }
 
 main() {
-    f = Farm { palette: null, land: null, yard: null, home: null, push: null, hour: core.env_float("AMBERWICK_HOUR", 15.5) }
-    g_farm = (&f) as ptr
+    f = heap.new(Farm)
+    f.hour = core.env_float("AMBERWICK_HOUR", 15.5)
+    f.demo = core.env_int("AMBERWICK_DEMO", 0)
+    g_farm = f as ptr
     e = engine.engine_new()
     engine.engine_set_size(e, 1280, 720)
     engine.engine_set_title(e, "Amberwick Farm")
@@ -121,7 +284,7 @@ main() {
     engine.engine_set_clouds(e, 0.35, 1.0)
     engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.35)
     engine.engine_set_exposure(e, core.env_float("AMBERWICK_EXPOSURE", 0.6))
-    engine.engine_set_camera_input(e, true)
+    engine.engine_set_camera_input(e, false)
     game = engine.object(e, "Farm", null)
     engine.script(game, "farm", null, start, update)
     engine.engine_run(e)

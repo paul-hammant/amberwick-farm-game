@@ -86,6 +86,20 @@ gable(_ctx: ptr, x: float, y: float, z: float, w: float, d: float, rise: float, 
     vox.box(_ctx, x, y + rise - 0.06, z, w + 1.2, 0.2, 0.55, ridge)
 }
 
+// A gable's end wall at x, from the eaves at y up to the ridge `rise`
+// above, under a roof `d` deep: six steps, each as wide as the slope over
+// its top leaves, so none pokes through the roof.
+gable_end(_ctx: ptr, x: float, y: float, z: float, d: float, rise: float, t: float, hex: int) {
+    k = 0
+    while k < 6 {
+        y0 = rise * (k as float) / 6.0
+        y1 = rise * ((k + 1) as float) / 6.0
+        wide = d * (1.0 - y1 / rise) + 0.12
+        if wide > 0.15 { vox.box(_ctx, x, y + y0, z, t, y1 - y0, wide, hex) }
+        k = k + 1
+    }
+}
+
 // A post-and-rail fence along x or z from (ax, az) to (bx, bz), with up to
 // two gaps: (at metres from the start, width), a width of 0 for none.
 fence(_ctx: ptr, ax: float, az: float, bx: float, bz: float, g1: float, w1: float, g2: float, w2: float) {
@@ -148,10 +162,12 @@ rails(_ctx: ptr, ax: float, az: float, sgn: float, along_x: bool, y0: float, s0:
     if l < 0.2 { return }
     mid = a + l * 0.5
     if along_x {
+        vox.solid(_ctx, ax + sgn * mid, y0, az, l, 1.2, 0.35, 0.0)
         vox.box(_ctx, ax + sgn * mid, y0 + 0.52, az, l, 0.13, 0.1, RAIL_MID)
         vox.box(_ctx, ax + sgn * mid, y0 + 0.78, az, l, 0.13, 0.1, RAIL_MID)
         vox.box(_ctx, ax + sgn * mid, y0 + 1.00, az, l, 0.13, 0.1, RAIL_TOP)
     } else {
+        vox.solid(_ctx, ax, y0, az + sgn * mid, 0.35, 1.2, l, 0.0)
         vox.box(_ctx, ax, y0 + 0.52, az + sgn * mid, 0.1, 0.13, l, RAIL_MID)
         vox.box(_ctx, ax, y0 + 0.78, az + sgn * mid, 0.1, 0.13, l, RAIL_MID)
         vox.box(_ctx, ax, y0 + 1.00, az + sgn * mid, 0.1, 0.13, l, RAIL_TOP)
@@ -179,11 +195,11 @@ farmhouse(e: *Engine) -> *VoxModel {
     wz1 = z + d * 0.5
     return vox.model(e, "Farmhouse") {
         box(x, y0 - 0.06, z, w - 0.6, 0.14, d - 0.6, FLOOR)
-        box(wx0 + t * 0.5, y0, z, t, h, d, WALL)
-        box(wx1 - t * 0.5, y0, z, t, h, d, WALL)
-        box(x, y0, wz0 + t * 0.5, w - 2.0 * t, h, t, WALL)
-        box(x - 3.45, y0, wz1 - t * 0.5, 5.1, h, t, WALL)
-        box(x + 3.45, y0, wz1 - t * 0.5, 5.1, h, t, WALL)
+        wall(wx0 + t * 0.5, y0, z, t, h, d, WALL)
+        wall(wx1 - t * 0.5, y0, z, t, h, d, WALL)
+        wall(x, y0, wz0 + t * 0.5, w - 2.0 * t, h, t, WALL)
+        wall(x - 3.45, y0, wz1 - t * 0.5, 5.1, h, t, WALL)
+        wall(x + 3.45, y0, wz1 - t * 0.5, 5.1, h, t, WALL)
         box(x, y0 + 2.35, wz1 - t * 0.5, 1.8, h - 2.35, t, WALL)
         sx = 0 - 1
         while sx <= 1 {
@@ -197,15 +213,9 @@ farmhouse(e: *Engine) -> *VoxModel {
         box(x, y0 + h - 0.16, wz1 - 0.06, w, 0.22, 0.2, TRIM)
         box(x, y0 + h - 0.16, wz0 + 0.06, w, 0.22, 0.2, TRIM)
         gable(x, y0 + h, z, w, d, 1.75, 0.7, ROOF, ROOF_DARK, ROOF_DARK)
-        // gable ends, stepped
-        side = 0 - 1
-        while side <= 1 {
-            gx = x + (side as float) * (w * 0.5 - t * 0.5)
-            box(gx, y0 + h, z, t, 0.6, d - 2.6, WALL)
-            box(gx, y0 + h + 0.6, z, t, 0.55, d - 5.2, WALL)
-            box(gx, y0 + h + 1.15, z, t, 0.5, d - 7.6, WALL)
-            side = side + 2
-        }
+        // the gable ends
+        gable_end(x - (w * 0.5 - t * 0.5), y0 + h, z, d, 1.75, t, WALL)
+        gable_end(x + (w * 0.5 - t * 0.5), y0 + h, z, d, 1.75, t, WALL)
         // the chimney
         box(x - 3.4, y0 + h, z - 1.6, 1.2, 3.1, 1.2, 0x8a5a44)
         box(x - 3.4, y0 + h + 3.1, z - 1.6, 1.5, 0.22, 1.5, STONE)
@@ -254,11 +264,11 @@ barn(e: *Engine) -> *VoxModel {
     wz1 = z + d * 0.5
     return vox.model(e, "Barn") {
         box(x, y0 - 0.06, z, w - 0.6, 0.14, d - 0.6, 0x6a5340)
-        box(wx0 + t * 0.5, y0, z, t, h, d, BARN)
-        box(wx1 - t * 0.5, y0, z, t, h, d, BARN)
-        box(x, y0, wz0 + t * 0.5, w - 2.0 * t, h, t, BARN)
-        box(x - 5.25, y0, wz1 - t * 0.5, 5.5, h, t, BARN)
-        box(x + 5.25, y0, wz1 - t * 0.5, 5.5, h, t, BARN)
+        wall(wx0 + t * 0.5, y0, z, t, h, d, BARN)
+        wall(wx1 - t * 0.5, y0, z, t, h, d, BARN)
+        wall(x, y0, wz0 + t * 0.5, w - 2.0 * t, h, t, BARN)
+        wall(x - 5.25, y0, wz1 - t * 0.5, 5.5, h, t, BARN)
+        wall(x + 5.25, y0, wz1 - t * 0.5, 5.5, h, t, BARN)
         box(x, y0 + 3.5, wz1 - t * 0.5, 5.0, h - 3.5, t, BARN)
         box(x - (w * 0.5 - 0.14), y0, z - (d * 0.5 - 0.14), 0.4, h + 0.08, 0.4, TRIM)
         box(x + (w * 0.5 - 0.14), y0, z - (d * 0.5 - 0.14), 0.4, h + 0.08, 0.4, TRIM)
@@ -280,9 +290,7 @@ barn(e: *Engine) -> *VoxModel {
         side = 0 - 1
         while side <= 1 {
             gx = x + (side as float) * (w * 0.5 - t * 0.5)
-            box(gx, y0 + h, z, t, 0.9, d - 2.0, BARN)
-            box(gx, y0 + h + 0.9, z, t, 0.85, d - 5.0, BARN)
-            box(gx, y0 + h + 1.75, z, t, 0.7, d - 8.4, BARN)
+            gable_end(gx, y0 + h, z, d, 2.5, t, BARN)
             box(gx + (side as float) * 0.1, y0 + h + 0.2, z, 0.2, 1.5, 1.5, TRIM)
             side = side + 2
         }
@@ -310,9 +318,9 @@ props(e: *Engine) -> *VoxModel {
         sz = 6.0
         y0 = land.ground_at(sx, sz)
         box(sx, y0 - 0.05, sz, 6.5, 0.12, 5.5, 0x6a5340)
-        box(sx - 3.3, y0, sz, 0.4, 2.7, 6.0, SHED_WALL)
-        box(sx, y0, sz - 2.8, 7.0, 2.7, 0.4, SHED_WALL)
-        box(sx, y0, sz + 2.8, 7.0, 2.7, 0.4, SHED_WALL)
+        wall(sx - 3.3, y0, sz, 0.4, 2.7, 6.0, SHED_WALL)
+        wall(sx, y0, sz - 2.8, 7.0, 2.7, 0.4, SHED_WALL)
+        wall(sx, y0, sz + 2.8, 7.0, 2.7, 0.4, SHED_WALL)
         battens(sx - 3.54, sz - 3.0, sx - 3.54, sz + 3.0, y0, 2.6, SHED_BATTEN, SHED_WALL, SHED_BASE)
         battens(sx - 3.5, sz - 3.04, sx + 3.5, sz - 3.04, y0, 2.6, SHED_WALL, SHED_BATTEN, SHED_BASE)
         battens(sx - 3.5, sz + 3.04, sx + 3.5, sz + 3.04, y0, 2.6, SHED_BATTEN, SHED_WALL, SHED_BASE)
@@ -339,6 +347,7 @@ props(e: *Engine) -> *VoxModel {
             cyl_z(tx + (wx as float) * 1.6, ty + 0.46, tz + 1.36, 0.18, 0.32, 0x8a8a8a)
             wx = wx + 2
         }
+        solid(tx, ty, tz, 5.0, 1.4, 2.6, 0.0)
         bed = ty + 0.78
         box(tx, bed, tz, 4.8, 0.12, 2.4, WOOD)
         k = 0
@@ -372,6 +381,7 @@ props(e: *Engine) -> *VoxModel {
         box(hx - 2.1, hy, hz + 1.3, 0.18, 2.5, 0.18, WOOD)
         box(hx + 2.1, hy, hz + 1.3, 0.18, 2.5, 0.18, WOOD)
         box(hx, hy + 0.9, hz + 0.9, 4.4, 0.16, 1.1, WOOD)
+        solid(hx, hy, hz + 0.9, 4.4, 1.2, 1.2, 0.0)
         box(hx, hy + 0.16, hz + 0.9, 4.2, 0.30, 0.94, WOOD_DARK)
         box(hx, hy + 0.50, hz + 0.9, 4.2, 0.28, 0.90, PLANK_LIT)
         box(hx, hy + 0.80, hz + 0.9, 4.2, 0.24, 0.94, WOOD_DARK)
@@ -397,6 +407,7 @@ props(e: *Engine) -> *VoxModel {
         ez = 9.0
         ey = land.ground_at(ex, ez)
         cyl(ex, ey - 0.06, ez, 1.15, 0.22, STONE_DARK)
+        solid(ex, ey, ez, 2.1, 1.1, 2.1, 0.0)
         cyl(ex, ey + 0.16, ez, 1.08, 0.30, STONE)
         cyl(ex, ey + 0.46, ez, 1.04, 0.30, STONE_LIT)
         cyl(ex, ey + 0.76, ez, 1.01, 0.22, STONE)
@@ -413,7 +424,7 @@ props(e: *Engine) -> *VoxModel {
         cx = 0.0 - 25.0
         cz = 18.0
         cy = land.ground_at(cx, cz)
-        box(cx, cy, cz, 6.0, 2.2, 5.0, 0x8a6a45)
+        wall(cx, cy, cz, 6.0, 2.2, 5.0, 0x8a6a45)
         box_rot(cx, cy + 2.65, cz + 1.5, 6.6, 0.16, 3.6, BARN_ROOF, 0.0 - 0.42, 0.0, 0.0)
         box_rot(cx, cy + 2.65, cz - 1.5, 6.6, 0.16, 3.6, BARN_ROOF, 0.42, 0.0, 0.0)
         box(cx, cy + 2.2, cz, 6.2, 0.9, 5.2, 0x6a5340)
@@ -441,7 +452,7 @@ props(e: *Engine) -> *VoxModel {
         dx = 0.0 - 14.0
         dz = 17.0
         dy = land.ground_at(dx, dz)
-        box(dx, dy, dz, 1.7, 1.1, 1.5, 0x8a5a3a)
+        wall(dx, dy, dz, 1.7, 1.1, 1.5, 0x8a5a3a)
         box_rot(dx - 0.5, dy + 1.55, dz, 1.2, 0.14, 1.8, BARN_ROOF, 0.0, 0.0, 0.5)
         box_rot(dx + 0.5, dy + 1.55, dz, 1.2, 0.14, 1.8, BARN_ROOF, 0.0, 0.0, 0.0 - 0.5)
         box(dx, dy + 0.1, dz + 0.78, 0.9, 0.85, 0.1, 0x3d3124)
@@ -449,6 +460,7 @@ props(e: *Engine) -> *VoxModel {
 
         // ---- the yard lamp (8, 14)
         cyl(8.0, 0.0, 14.0, 0.15, 3.1, METAL)
+        solid(8.0, 0.0, 14.0, 0.3, 3.1, 0.3, 0.0)
         box(8.0, 3.1, 14.0, 0.5, 0.5, 0.5, LAMP)
         box(8.0, 3.6, 14.0, 0.7, 0.14, 0.7, 0x4a4842)
 

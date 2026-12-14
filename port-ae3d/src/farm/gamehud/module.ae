@@ -1,0 +1,165 @@
+// farm.gamehud: the small clean HUD (ae3d.hudvg, docs/hud-vector.md), laid
+// out in points as the original's: the money in a rounded glass panel
+// bottom left, counting up to what it is after a sale, the sack's bar
+// under it (flashing when full), the prompt pill for what is in reach (its
+// key in a little square, the action, the price), the count of a big
+// swing, a toast for news, and a soft dot in the middle.
+
+import std.string
+import ae3d.core
+import ae3d.engine
+import ae3d.hud
+import ae3d.hudvg
+import ae3d.platform
+import farm.rules
+import farm.rules (Ledger)
+
+extern sin(x: float) -> float
+
+struct GameHud {
+    shown_money: float         // the money as drawn, counting toward the real
+    count: int                 // the last big swing's count
+    count_t: float             // seconds it has shown
+    toast: string
+    toast_t: float
+    clock: float
+    full_flash: float
+}
+
+game_hud() -> *GameHud {
+    g = heap.new(GameHud)
+    g.shown_money = 0.0
+    g.count = 0
+    g.count_t = 10.0
+    g.toast = ""
+    g.toast_t = 10.0
+    g.clock = 0.0
+    g.full_flash = 0.0
+    return g
+}
+
+swing_count(g: *GameHud, n: int) {
+    if n >= 4 {
+        g.count = n
+        g.count_t = 0.0
+    }
+}
+
+say(g: *GameHud, words: string) {
+    g.toast = string.copy(words)
+    g.toast_t = 0.0
+}
+
+// A frame of it: `prompt_key`, `prompt_label` and `prompt_price` the pill
+// ("" for none), `hold` 0..1 how far a held key is.
+draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: string, prompt_price: string,
+     hold: float, photo: bool, delta: float) {
+    g.clock = g.clock + delta
+    g.count_t = g.count_t + delta
+    g.toast_t = g.toast_t + delta
+    // the money counts up quickly to what it is, and drops at once
+    gap = l.money - g.shown_money
+    if gap < 0.0 || gap < 0.5 {
+        g.shown_money = l.money
+    } else {
+        g.shown_money = g.shown_money + gap * (1.0 - core.exp_of(0.0 - delta * 6.0)) + 0.5
+        if g.shown_money > l.money { g.shown_money = l.money }
+    }
+    if photo { return }
+    ui = engine.engine_hud(e)
+    k = hud.scale(ui)
+    win = engine.engine_window(e)
+    sw = (platform.window_fb_width(win) as float) / k
+    sh = (platform.window_fb_height(win) as float) / k
+
+    glass = hud.rgba(0.08, 0.07, 0.05, 0.62)
+    rim = hud.rgba(1.0, 0.92, 0.70, 0.22)
+    cream = hud.rgba(1.0, 0.96, 0.86, 1.0)
+    dim = hud.rgba(0.82, 0.76, 0.62, 0.9)
+    gold = hud.rgba(1.0, 0.80, 0.32, 1.0)
+    money_text = "$ ${rules.dollars(g.shown_money)}"
+    held = rules.held(l)
+    share = rules.fill_share(l)
+    full = rules.full(l)
+    bar_colour = hud.rgba(0.95, 0.74, 0.25, 1.0)
+    if full {
+        pulse = 0.5 + 0.5 * sin(g.clock * 9.0)
+        bar_colour = hud.rgba(0.95, 0.30 + 0.2 * pulse, 0.18, 1.0)
+    }
+    sack_words = "SACK"
+    if full { sack_words = "SACK FULL - sell at the trailer" }
+    pill = prompt_label != ""
+    pill_words = prompt_label
+    if prompt_price != "" { pill_words = "${prompt_label}   ${prompt_price}" }
+    pill_w = hud.measure_width(ui, pill_words, 18.0 * k) / k + 64.0
+    show_count = g.count_t < 1.2
+    count_alpha = 1.0 - g.count_t / 1.2
+    show_toast = g.toast_t < 3.5 && g.toast != ""
+    toast_alpha = 1.0
+    if g.toast_t > 2.8 { toast_alpha = (3.5 - g.toast_t) / 0.7 }
+    toast_w = 0.0
+    if show_toast { toast_w = hud.measure_width(ui, g.toast, 20.0 * k) / k + 40.0 }
+
+    hudvg.draw(ui) {
+        group() {
+            scale(k, k)
+            // the money and the sack, bottom left
+            panel(18.0, sh - 118.0, 250.0, 100.0) {
+                radius(14.0)
+                fill(glass)
+                stroke(1.0, rim)
+                shadow(0.0, 3.0, 10.0, hud.rgba(0.0, 0.0, 0.0, 0.35))
+                text(18.0, 12.0, 38.0, money_text) { colour(cream) }
+                text(18.0, 62.0, 12.0, sack_words) { colour(dim) }
+                text(232.0, 62.0, 12.0, "${held} / ${l.cap}") { right() colour(dim) }
+                panel(18.0, 80.0, 214.0, 9.0) {
+                    radius(4.5)
+                    fill(hud.rgba(1.0, 1.0, 1.0, 0.12))
+                }
+                panel(18.0, 80.0, 214.0 * share, 9.0) {
+                    radius(4.5)
+                    fill(bar_colour)
+                }
+            }
+            // the dot in the middle
+            circle(sw * 0.5, sh * 0.5, 2.4) { fill(hud.rgba(1.0, 1.0, 1.0, 0.75)) }
+            // the prompt pill, under the middle
+            if pill {
+                panel(sw * 0.5 - pill_w * 0.5, sh * 0.62, pill_w, 38.0) {
+                    radius(19.0)
+                    fill(glass)
+                    stroke(1.0, rim)
+                    panel(9.0, 7.0, 24.0, 24.0) {
+                        radius(5.0)
+                        fill(hud.rgba(1.0, 0.95, 0.82, 0.95))
+                        text(12.0, 3.0, 16.0, prompt_key) { centre() colour(hud.rgba(0.15, 0.12, 0.08, 1.0)) }
+                    }
+                    text(44.0, 9.0, 18.0, pill_words) { colour(cream) }
+                    if hold > 0.0 {
+                        panel(19.0, 33.0, (pill_w - 38.0) * hold, 3.0) {
+                            radius(1.5)
+                            fill(gold)
+                        }
+                    }
+                }
+            }
+            // a big swing's count, rising over the middle
+            if show_count {
+                text(sw * 0.5, sh * 0.5 - 60.0 - 30.0 * (1.0 - count_alpha), 30.0, "${g.count}") {
+                    centre()
+                    colour(hud.rgba(1.0, 0.88, 0.45, count_alpha))
+                    outline(2.0, hud.rgba(0.2, 0.12, 0.02, 0.6 * count_alpha))
+                }
+            }
+            // a toast, top middle
+            if show_toast {
+                panel(sw * 0.5 - toast_w * 0.5, 24.0, toast_w, 40.0) {
+                    radius(20.0)
+                    fill(hud.rgba(0.08, 0.07, 0.05, 0.62 * toast_alpha))
+                    stroke(1.0, hud.rgba(1.0, 0.85, 0.45, 0.4 * toast_alpha))
+                    text(toast_w * 0.5, 9.0, 20.0, g.toast) { centre() colour(hud.rgba(1.0, 0.92, 0.70, toast_alpha)) }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,101 @@
+// The game's rules (farm.rules) held to the original's numbers: prices,
+// the sack's capacity, selling, XP and levels, regrowth. No window.
+//
+//     ae build tests/test_rules.ae -o build/test_rules && ./build/test_rules
+
+import farm.rules
+
+extern exit(code: int)
+
+var g_failures = 0
+var g_checks = 0
+
+check(name: string, ok: bool) {
+    g_checks = g_checks + 1
+    if ok {
+        println("  ok   ${name}")
+    } else {
+        println("  FAIL ${name}")
+        g_failures = g_failures + 1
+    }
+}
+
+absf(v: float) -> float { if v < 0.0 { return 0.0 - v } return v }
+near(a: float, b: float, t: float) -> bool { return absf(a - b) <= t }
+
+prices() {
+    check("wheat sells at $1.50 a grain", near(rules.grain_price(), 1.5, 0.0001))
+    check("a golden ear's grain is worth ten", near(rules.golden_price(), 15.0, 0.0001))
+}
+
+sack() {
+    l = rules.ledger()
+    check("the sack starts empty, holding 200", rules.held(l) == 0 && l.cap == 200 && rules.room(l) == 200)
+    took = rules.add_grain(l, 150, false)
+    check("150 grain go in", took == 150 && rules.held(l) == 150)
+    took = rules.add_grain(l, 80, false)
+    check("of 80 more, 50 fit; the sack is full", took == 50 && rules.held(l) == 200 && rules.full(l))
+    took = rules.add_grain(l, 5, true)
+    check("a full sack takes nothing, golden or not", took == 0 && l.gold == 0)
+    check("full is a share of 1", near(rules.fill_share(l), 1.0, 0.0001))
+    l.cap = 600
+    check("a bigger sack has room again", rules.room(l) == 400 && !rules.full(l))
+}
+
+selling() {
+    l = rules.ledger()
+    _a = rules.add_grain(l, 180, false)
+    _b = rules.add_grain(l, 2, true)
+    check("the sack's value: 180 x 1.5 + 2 x 15 = 300", near(rules.sack_value(l), 300.0, 0.001))
+    paid = rules.sell_sack(l)
+    check("selling pays it, empties the sack, counts a sale", near(paid, 300.0, 0.001) && rules.held(l) == 0 && l.sales == 1)
+    check("the money is in the purse and in the earnings", near(l.money, 300.0, 0.001) && near(l.earned, 300.0, 0.001))
+    check("a tenth of it is XP: 30", l.xp == 30 && l.level == 1)
+    check("selling an empty sack pays nothing", near(rules.sell_sack(l), 0.0, 0.0001) && l.sales == 1)
+    check("spending what is there", rules.spend(l, 180.0) && near(l.money, 120.0, 0.001))
+    check("not what is not", !rules.spend(l, 500.0) && near(l.money, 120.0, 0.001))
+}
+
+levels() {
+    check("level 1 to 2 takes 120 XP", rules.xp_for_level(1) == 120)
+    check("level 2 to 3 takes 162 XP", rules.xp_for_level(2) == 162)
+    check("level 10 to 11 takes 1,787 XP", rules.xp_for_level(10) == 1787)
+    l = rules.ledger()
+    ups = rules.add_xp(l, 119)
+    check("119 XP is still level 1", ups == 0 && l.level == 1 && l.points == 0)
+    ups = rules.add_xp(l, 1 + 162 + 5)
+    check("168 more makes two levels and two skill points", ups == 2 && l.level == 3 && l.points == 2 && l.xp == 5)
+    m = rules.ledger()
+    _ups = rules.earn(m, 1200.0)
+    check("$1,200 earned is 120 XP: level 2", m.level == 2 && m.xp == 0)
+}
+
+regrowth() {
+    check("stubble is half grown after 105 s", near(rules.regrow(0.0, 105.0, false), 0.5, 0.001))
+    check("and grown after 210 s", near(rules.regrow(0.0, 210.0, false), 1.0, 0.0001))
+    check("never past grown", near(rules.regrow(0.9, 500.0, false), 1.0, 0.0001))
+    check("rain grows it 2.5 times as fast", near(rules.regrow(0.0, 42.0, true), 0.5, 0.001))
+}
+
+money() {
+    check("dollars: 0", rules.dollars(0.0) == "0")
+    check("dollars: 999", rules.dollars(999.2) == "999")
+    check("dollars: 1,005", rules.dollars(1005.0) == "1,005")
+    check("dollars: 12,345", rules.dollars(12345.0) == "12,345")
+    check("dollars: 1,000,083", rules.dollars(1000083.0) == "1,000,083")
+}
+
+main() {
+    println("the game's rules (farm.rules)")
+    prices()
+    sack()
+    selling()
+    levels()
+    regrowth()
+    money()
+    if g_failures > 0 {
+        println("rules: ${g_failures} of ${g_checks} checks failed")
+        exit(1)
+    }
+    println("rules: all checks passed (${g_checks})")
+}
