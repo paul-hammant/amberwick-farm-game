@@ -174,6 +174,23 @@ lift_speck(h: *Harvest, slot: int) {
 
 loose_count(h: *Harvest) -> int { return h.loose_count }
 
+// Whether any loose grain lies within `radius` (level distance) of `at`.
+loose_near(h: *Harvest, at: Vec3, radius: float) -> bool {
+    if h.loose_count == 0 { return false }
+    loose = h.loose as float[]
+    r2 = radius * radius
+    i = 0
+    while i < LOOSE_CAP {
+        if loose[i * 4 + 3] != 0.0 {
+            dx = loose[i * 4] - at.x
+            dz = loose[i * 4 + 2] - at.z
+            if dx * dx + dz * dz <= r2 { return true }
+        }
+        i = i + 1
+    }
+    return false
+}
+
 // ── Cutting ────────────────────────────────────────────────────────────
 
 // A swing from the feet at `at`, facing `ahead` (level), reaching `reach`

@@ -91,7 +91,9 @@ draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: stri
     pill = prompt_label != ""
     pill_words = prompt_label
     if prompt_price != "" { pill_words = "${prompt_label}   ${prompt_price}" }
-    pill_w = hud.measure_width(ui, pill_words, 18.0 * k) / k + 64.0
+    key_w = hud.measure_width(ui, prompt_key, 14.0 * k) / k + 12.0
+    if key_w < 24.0 { key_w = 24.0 }
+    pill_w = hud.measure_width(ui, pill_words, 18.0 * k) / k + 40.0 + key_w
     show_count = g.count_t < 1.2
     count_alpha = 1.0 - g.count_t / 1.2
     show_toast = g.toast_t < 3.5 && g.toast != ""
@@ -129,12 +131,12 @@ draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: stri
                     radius(19.0)
                     fill(glass)
                     stroke(1.0, rim)
-                    panel(9.0, 7.0, 24.0, 24.0) {
+                    panel(9.0, 7.0, key_w, 24.0) {
                         radius(5.0)
                         fill(hud.rgba(1.0, 0.95, 0.82, 0.95))
-                        text(12.0, 3.0, 16.0, prompt_key) { centre() colour(hud.rgba(0.15, 0.12, 0.08, 1.0)) }
+                        text(key_w * 0.5, 12.0, 14.0, prompt_key) { centre() colour(hud.rgba(0.15, 0.12, 0.08, 1.0)) }
                     }
-                    text(44.0, 9.0, 18.0, pill_words) { colour(cream) }
+                    text(20.0 + key_w, 9.0, 18.0, pill_words) { colour(cream) }
                     if hold > 0.0 {
                         panel(19.0, 33.0, (pill_w - 38.0) * hold, 3.0) {
                             radius(1.5)

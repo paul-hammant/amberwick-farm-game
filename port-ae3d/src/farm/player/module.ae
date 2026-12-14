@@ -65,13 +65,13 @@ player(e: *Engine, eye: Vec3, look_at: Vec3) -> *Player {
         pusher_recover(1.5)
     } as ptr
     keys = engine.engine_input(e)
-    input.bind_axis(keys, "walk", platform.KEY_W, platform.KEY_S)
-    input.bind_axis(keys, "strafe", platform.KEY_A, platform.KEY_D)
-    input.bind_axis(keys, "turn", platform.KEY_LEFT, platform.KEY_RIGHT)
-    input.bind_axis(keys, "tilt", platform.KEY_UP, platform.KEY_DOWN)
-    input.bind_key(keys, "run", platform.KEY_LEFT_SHIFT)
-    input.bind_key(keys, "jump", platform.KEY_SPACE)
-    input.bind_key(keys, "unlock", platform.KEY_ESCAPE)
+    input.bind_axis(keys, "foot_walk", platform.KEY_W, platform.KEY_S)
+    input.bind_axis(keys, "foot_strafe", platform.KEY_A, platform.KEY_D)
+    input.bind_axis(keys, "foot_turn", platform.KEY_LEFT, platform.KEY_RIGHT)
+    input.bind_axis(keys, "foot_tilt", platform.KEY_UP, platform.KEY_DOWN)
+    input.bind_key(keys, "foot_run", platform.KEY_LEFT_SHIFT)
+    input.bind_key(keys, "foot_jump", platform.KEY_SPACE)
+    input.bind_key(keys, "foot_unlock", platform.KEY_ESCAPE)
     return p
 }
 
@@ -96,10 +96,10 @@ step(p: *Player, e: *Engine, delta: float) {
         if p.locked {
             p.yaw = p.yaw - input.mouse_dx(keys) * LOOK_RATE * p.sensitivity
             p.pitch = p.pitch - input.mouse_dy(keys) * LOOK_RATE * p.sensitivity
-            if input.pressed(keys, "unlock") { lock(p, e, false) }
+            if input.pressed(keys, "foot_unlock") { lock(p, e, false) }
         }
-        p.yaw = p.yaw - input.axis(keys, "turn") * TURN_RATE * delta
-        p.pitch = p.pitch + input.axis(keys, "tilt") * TURN_RATE * 0.6 * delta
+        p.yaw = p.yaw + input.axis(keys, "foot_turn") * TURN_RATE * delta
+        p.pitch = p.pitch + input.axis(keys, "foot_tilt") * TURN_RATE * 0.6 * delta
     }
     if p.pitch > 1.48 { p.pitch = 1.48 }
     if p.pitch < 0.0 - 1.48 { p.pitch = 0.0 - 1.48 }
@@ -109,10 +109,10 @@ step(p: *Player, e: *Engine, delta: float) {
     run = false
     jump_now = false
     if !p.scripted {
-        ahead = input.axis(keys, "walk")
-        side = input.axis(keys, "strafe")
-        run = input.held(keys, "run")
-        jump_now = input.held(keys, "jump")
+        ahead = input.axis(keys, "foot_walk")
+        side = input.axis(keys, "foot_strafe")
+        run = input.held(keys, "foot_run")
+        jump_now = input.held(keys, "foot_jump")
     }
     f = forward(p)
     wx = f.x * ahead + f.z * side

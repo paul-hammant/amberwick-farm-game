@@ -103,6 +103,12 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
   full), prompt pill, big-swing count, toasts, centre dot.
 - `farm.rules` + tests/test_rules.ae (30 checks): prices, sack capacity,
   selling, XP and levels, regrowth, money text. `./run_tests.sh` runs them.
+- Controls fixed after the first hands-on try: A/D did nothing (the engine's
+  own `strafe` action binds D/A the other way, and binding into the same name
+  cancelled them; the farmer's actions are now `foot_*`), the arrow keys turned
+  the wrong way, right-click gathering needed the mouse locked. A pill now says
+  "RMB Hold to gather the grain" whenever loose grain lies nearby. Shot:
+  shots/p4-hint.
 - Demos: `AMBERWICK_DEMO=1` cuts and gathers on its own, `=2` sells a full
   sack at the trailer. Shots: shots/p4-demo, p4-swing, p4-sell, p4-regrow.
 - To check by hand: the feel of the swing, the mouse look, the sounds

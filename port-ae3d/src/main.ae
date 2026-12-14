@@ -221,7 +221,7 @@ update(state: ptr, go: *GameObject, delta: float) {
             }
         }
         // gathering: the grain near the aim and the feet, into the sack
-        gathering = (p.locked || p.scripted) && input.held(keys, "gather")
+        gathering = input.held(keys, "gather")
         if f.demo == 1 { gathering = f.time > 3.0 }
         if gathering {
             f.gather_acc = f.gather_acc + delta * rules.GATHER_RATE
@@ -238,6 +238,11 @@ update(state: ptr, go: *GameObject, delta: float) {
             if rules.full(l) && took == 0 && (f.hud as *GameHud).toast_t > 3.0 {
                 gamehud.say(f.hud as *GameHud, "The sack is full - sell it at the trailer")
             }
+        }
+        // the hint: grain on the ground nearby and room in the sack
+        if !gathering && !rules.full(l) && harvest.loose_near(h, player.feet(p), rules.GATHER_RADIUS * 2.5) {
+            prompt_key = "RMB"
+            prompt_label = "Hold to gather the grain"
         }
         // what is in reach to use
         u = f.usables as *Usables
