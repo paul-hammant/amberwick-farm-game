@@ -1,0 +1,61 @@
+// Amberwick Farm on ae3d: phase 1, the skeleton. A golden-hour valley
+// floor, the sky by the hour, a sun, haze, and a fly camera.
+//
+//     ae build src/main.ae -o build/amberwick
+//     AE3D_ROOT=ext/ae3d ./build/amberwick
+//
+// Debug start (the original's #all): AMBERWICK_ALL=1, AMBERWICK_HOUR=17.5,
+// AMBERWICK_POS=x,y,z, AMBERWICK_LOOK=x,y,z.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.loader
+import ae3d.skypalette
+
+struct Farm {
+    palette: ptr        // *Palette
+}
+
+var g_farm: ptr = null
+
+start(state: ptr, go: *GameObject) {
+    e = engine.of(go)
+    f = g_farm as *Farm
+    ground = loader.plane(2, 1200.0)
+    core.model_set_position(ground, 0.0 - 600.0, 0.0, 0.0 - 600.0)
+    core.model_matte(ground, 0.36, 0.44, 0.20)
+    engine.engine_add_model(e, ground)
+
+    hour = core.env_float("AMBERWICK_HOUR", 17.5)
+    p = skypalette.preset_golden()
+    skypalette.palette_set_clock(p, hour, 0.0)
+    skypalette.palette_apply(p, e, hour)
+    f.palette = p as ptr
+
+    cam = engine.engine_camera(e)
+    core.camera_set_fov(cam, 70.0)
+    core.camera_set_far(cam, 3000.0)
+    core.camera_set_position(cam, core.vec3(0.0, 1.7, 20.0))
+    core.camera_look_at(cam, core.vec3(0.0, 1.5, 0.0))
+}
+
+update(state: ptr, go: *GameObject, delta: float) {
+    f = g_farm as *Farm
+    if f.palette == null { return }
+    skypalette.palette_step(f.palette as *Palette, engine.of(go), delta)
+}
+
+main() {
+    f = Farm { palette: null }
+    g_farm = (&f) as ptr
+    e = engine.engine_new()
+    engine.engine_set_size(e, 1280, 720)
+    engine.engine_set_title(e, "Amberwick Farm")
+    engine.engine_set_fog(e, core.fog_distance(80.0, 1400.0, core.vec3(0.95, 0.80, 0.58), 1.0))
+    engine.engine_set_camera_input(e, true)
+    game = engine.object(e, "Farm", null)
+    engine.script(game, "farm", null, start, update)
+    engine.engine_run(e)
+    if f.palette != null { skypalette.palette_free(f.palette as *Palette) }
+    engine.engine_free(e)
+}
