@@ -12,6 +12,6 @@ import farm.crophooks
 
 main() {
     g = quotegen.begin("src/farm/cropspirv/module.ae", "farm.crophooks")
-    quotegen.add_lit(g, "crop", crophooks.crop("crop", 1.0, splat3(0.0), splat3(0.0), splat3(0.0), splat3(0.0), 0.0, splat3(0.0)))
+    quotegen.add_lit(g, "crop", crophooks.crop("crop", 1.0, splat3(0.0), splat3(0.0), splat3(0.0), splat3(0.0), 0.0, splat3(0.0), splat3(0.0), splat3(0.0)))
     os.exit(quotegen.finish(g))
 }

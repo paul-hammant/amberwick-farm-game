@@ -2,11 +2,15 @@
 // thousands of them, drawn with farm.crophooks' hooks: each clump's
 // ripeness, growth and cut are its instance's data, the wind and the
 // pushers bend it on the GPU, and past 28 m a clump is a cheaper shape.
-// The clump is the original's (src/crops/meshes.js): four round stalks
-// 1.6 cm thick from a 0.26 m circle, a compact ear 12.5 cm long and 4.2 cm
-// across at the top, two leaf blades at the foot.
+// Six crops, each its own clump (after the original's src/crops/meshes.js):
+// wheat's thin stalks and compact ears, barley paler with whiskers, a
+// sunflower's tall stem, big leaves, dark disc and yellow petals, corn's
+// tall stalks with long leaves and a cob, a pumpkin's ribbed fruit on its
+// vine leaves, and lavender's bush of grey-green stems and violet spikes.
+// The part of the plant a vertex is in rides in its u (farm.crophooks).
 
 import std.mem
+import std.string
 import ae3d.core
 import ae3d.engine
 import ae3d.lithooks
@@ -15,6 +19,7 @@ import ae3d.shaderlib (vec3)
 import farm.crophooks
 import farm.cropspirv
 import farm.land
+import farm.rules
 
 extern calloc(count: int, size: int) -> ptr
 extern free(p: ptr)
@@ -25,6 +30,11 @@ extern sqrt(x: float) -> float
 const GOLDEN_ODDS = 400        // one clump in 400 is a golden ear
 
 var g_seed = 777
+var g_part = 0.0               // the part the next vertices are: 0 stalk, 2 leaf, 4 accent, 6 head
+
+var g_whiskers = 0.0           // barley's: the awns' length, 0 for none
+
+part(p: int) { g_part = (p * 2) as float }
 
 rand() -> float {
     g_seed = (g_seed * 1103515245 + 12345) & 2147483647
@@ -47,8 +57,8 @@ strip(mesh: ptr, x0: float, z0: float, lx: float, lz: float, y0: float, y1: floa
         w = (w0 + (w1 - w0) * t) * 0.5
         cx = x0 + lx * t * t
         cz = z0 + lz * t * t
-        core.mesh_push_vertex(mesh, core.vec3(cx - fz * w, y, cz + fx * w), 0.0, t, normal)
-        core.mesh_push_vertex(mesh, core.vec3(cx + fz * w, y, cz - fx * w), 1.0, t, normal)
+        core.mesh_push_vertex(mesh, core.vec3(cx - fz * w, y, cz + fx * w), g_part, t, normal)
+        core.mesh_push_vertex(mesh, core.vec3(cx + fz * w, y, cz - fx * w), g_part + 1.0, t, normal)
         j = j + 1
     }
     j = 0
@@ -75,8 +85,8 @@ ear(mesh: ptr, x: float, z: float, y0: float, y1: float, wide: float, turn: floa
             t = (j as float) / 4.0
             w = wide * 0.5 * sin(3.1416 * (0.15 + 0.85 * t)) + 0.004
             y = y0 + (y1 - y0) * t
-            core.mesh_push_vertex(mesh, core.vec3(x - fz * w, y, z + fx * w), 0.0, 0.9 + 0.1 * t, normal)
-            core.mesh_push_vertex(mesh, core.vec3(x + fz * w, y, z - fx * w), 1.0, 0.9 + 0.1 * t, normal)
+            core.mesh_push_vertex(mesh, core.vec3(x - fz * w, y, z + fx * w), g_part, 0.9 + 0.1 * t, normal)
+            core.mesh_push_vertex(mesh, core.vec3(x + fz * w, y, z - fx * w), g_part + 1.0, 0.9 + 0.1 * t, normal)
             j = j + 1
         }
         j = 0
@@ -89,6 +99,17 @@ ear(mesh: ptr, x: float, z: float, y0: float, y1: float, wide: float, turn: floa
         k = k + 1
     }
     if awn > 0.0 { strip(mesh, x, z, 0.0, 0.0, y1 - 0.01, y1 + awn, 0.006, 0.002, 1, cos(turn), sin(turn)) }
+}
+
+// Barley's whiskers: long awns fanning up and out of the ear.
+whiskers(mesh: ptr, x: float, z: float, y0: float, y1: float, turn: float, awn_len: float) {
+    k = 0
+    while k < 5 {
+        a = turn + (k as float) * 1.2566
+        y = y0 + (y1 - y0) * (0.3 + 0.14 * (k as float))
+        strip(mesh, x, z, cos(a) * awn_len * 0.35, sin(a) * awn_len * 0.35, y, y + awn_len, 0.005, 0.0015, 2, 0.0 - sin(a), cos(a))
+        k = k + 1
+    }
 }
 
 // The near clump: `stalks` stalks, `height` tall, an ear on each.
@@ -110,6 +131,7 @@ clump_mesh(height: float, stalks: int, ear_len: float, ear_w: float, awn: float,
         strip(mesh, x0, z0, lx * (top / tall), lz * (top / tall), 0.0, top, 0.018, 0.014, rows, cos(turn), sin(turn))
         strip(mesh, x0, z0, lx * (top / tall), lz * (top / tall), 0.0, top, 0.018, 0.014, rows, cos(turn + 1.5708), sin(turn + 1.5708))
         ear(mesh, x0 + lx, z0 + lz, top, tall, ear_w, turn, awn)
+        if g_whiskers > 0.0 { whiskers(mesh, x0 + lx, z0 + lz, top, tall, turn, g_whiskers) }
         s = s + 1
     }
     if leaves {
@@ -121,6 +143,275 @@ clump_mesh(height: float, stalks: int, ear_len: float, ear_w: float, awn: float,
         }
     }
     return mesh
+}
+
+
+// A flat disc of radius r round c, facing n (unit), `sides` around, the
+// ring from r_in to r: a sunflower's face. r_in 0 is a full disc.
+ring(mesh: ptr, c: Vec3, n: Vec3, r_in: float, r: float, sides: int) {
+    // two directions across the face
+    side = core.v3_normalize(core.v3_cross(n, core.vec3(0.0, 1.0, 0.0)))
+    if core.v3_len(core.v3_cross(n, core.vec3(0.0, 1.0, 0.0))) < 0.01 { side = core.vec3(1.0, 0.0, 0.0) }
+    upv = core.v3_cross(side, n)
+    base = core.mesh_vertex_count(mesh)
+    k = 0
+    while k < sides {
+        a = (k as float) / (sides as float) * 6.2832
+        d = core.v3_add(core.v3_mul(side, cos(a)), core.v3_mul(upv, sin(a)))
+        core.mesh_push_vertex(mesh, core.v3_add(c, core.v3_mul(d, r_in)), g_part, 1.0, n)
+        core.mesh_push_vertex(mesh, core.v3_add(c, core.v3_mul(d, r)), g_part + 1.0, 1.0, n)
+        k = k + 1
+    }
+    k = 0
+    while k < sides {
+        a0 = base + k * 2
+        a1 = base + ((k + 1) % sides) * 2
+        core.mesh_push_triangle(mesh, a0, a0 + 1, a1 + 1)
+        core.mesh_push_triangle(mesh, a0, a1 + 1, a1)
+        k = k + 1
+    }
+}
+
+// Petals round a disc: `count` pointed blades from r0 out to r1.
+petals(mesh: ptr, c: Vec3, n: Vec3, r0: float, r1: float, count: int) {
+    side = core.v3_normalize(core.v3_cross(n, core.vec3(0.0, 1.0, 0.0)))
+    upv = core.v3_cross(side, n)
+    k = 0
+    while k < count {
+        a = ((k as float) + rand() * 0.3) / (count as float) * 6.2832
+        d = core.v3_add(core.v3_mul(side, cos(a)), core.v3_mul(upv, sin(a)))
+        across = core.v3_add(core.v3_mul(side, 0.0 - sin(a)), core.v3_mul(upv, cos(a)))
+        w = (r1 - r0) * 0.22
+        tip = core.v3_add(core.v3_add(c, core.v3_mul(d, r1)), core.v3_mul(n, 0.0 - 0.03))
+        b = core.mesh_vertex_count(mesh)
+        core.mesh_push_vertex(mesh, core.v3_add(core.v3_add(c, core.v3_mul(d, r0)), core.v3_mul(across, w)), g_part, 1.0, n)
+        core.mesh_push_vertex(mesh, core.v3_add(core.v3_add(c, core.v3_mul(d, r0)), core.v3_mul(across, 0.0 - w)), g_part + 1.0, 1.0, n)
+        core.mesh_push_vertex(mesh, tip, g_part + 0.5, 1.0, n)
+        core.mesh_push_triangle(mesh, b, b + 1, b + 2)
+        k = k + 1
+    }
+}
+
+// A ribbed, squashed ball of radius r at c: a pumpkin.
+gourd(mesh: ptr, c: Vec3, r: float, squash: float, ribs: int, sides: int, bands: int) {
+    base = core.mesh_vertex_count(mesh)
+    j = 0
+    while j <= bands {
+        lat = 0.0 - 1.5708 + 3.1416 * (j as float) / (bands as float)
+        k = 0
+        while k <= sides {
+            lon = 6.2832 * (k as float) / (sides as float)
+            rib = 1.0 + 0.07 * cos(lon * (ribs as float))
+            nx = cos(lat) * cos(lon)
+            ny = sin(lat)
+            nz = cos(lat) * sin(lon)
+            p = core.vec3(c.x + nx * r * rib, c.y + ny * r * squash, c.z + nz * r * rib)
+            core.mesh_push_vertex(mesh, p, g_part + (k % 2) as float, 1.0, core.v3_normalize(core.vec3(nx, ny / squash, nz)))
+            k = k + 1
+        }
+        j = j + 1
+    }
+    row = sides + 1
+    j = 0
+    while j < bands {
+        k = 0
+        while k < sides {
+            a = base + j * row + k
+            core.mesh_push_triangle(mesh, a, a + row, a + row + 1)
+            core.mesh_push_triangle(mesh, a, a + row + 1, a + 1)
+            k = k + 1
+        }
+        j = j + 1
+    }
+}
+
+// A leaf from (x, y, z) out along angle `a` by `len`, rising `rise`, its
+// widest `wide` near the stem narrowing to the tip.
+leaf(mesh: ptr, x: float, y: float, z: float, a: float, len: float, rise: float, wide: float, rows: int) {
+    strip(mesh, x, z, cos(a) * len, sin(a) * len, y, y + rise, wide, wide * 0.15, rows, 0.0 - sin(a), cos(a))
+}
+
+// Sunflowers: one tall stem, big leaves, a head facing the morning sun.
+sunflower_mesh(height: float, detail: int) -> ptr {
+    mesh = core.mesh_create()
+    turn = rand() * 3.1416
+    lx = (rand() - 0.5) * 0.12
+    lz = (rand() - 0.5) * 0.12
+    top = height - 0.12
+    part(1)
+    strip(mesh, 0.0, 0.0, lx, lz, 0.0, top, 0.05, 0.03, 4 - detail, cos(turn), sin(turn))
+    if detail < 2 { strip(mesh, 0.0, 0.0, lx, lz, 0.0, top, 0.05, 0.03, 4 - detail, cos(turn + 1.5708), sin(turn + 1.5708)) }
+    leaves = 5 - detail * 2
+    k = 0
+    while k < leaves {
+        y = 0.35 + (k as float) / (leaves as float) * (top - 0.6)
+        t = y / top
+        leaf(mesh, lx * t * t, y, lz * t * t, rand() * 6.2832, 0.34 - 0.04 * (k as float), 0.12, 0.2, 2)
+        k = k + 1
+    }
+    // the face: east and a little down, the disc dark, the petals yellow
+    face = core.v3_normalize(core.vec3(0.85 + (rand() - 0.5) * 0.4, 0.25, (rand() - 0.5) * 0.6))
+    c = core.vec3(lx, top + 0.02, lz)
+    part(2)
+    ring(mesh, c, face, 0.0, 0.13, 10 - detail * 2)
+    part(3)
+    if detail < 2 {
+        petals(mesh, core.v3_add(c, core.v3_mul(face, 0.0 - 0.01)), face, 0.11, 0.25, 18 - detail * 6)
+    } else {
+        ring(mesh, core.v3_add(c, core.v3_mul(face, 0.0 - 0.01)), face, 0.11, 0.22, 8)
+    }
+    part(1)
+    ring(mesh, core.v3_add(c, core.v3_mul(face, 0.0 - 0.04)), core.v3_mul(face, 0.0 - 1.0), 0.0, 0.12, 8)
+    part(0)
+    return mesh
+}
+
+// Corn: two tall stalks, long arching leaves, a tassel and a cob each.
+corn_mesh(height: float, detail: int) -> ptr {
+    mesh = core.mesh_create()
+    stalks = 2
+    if detail == 2 { stalks = 1 }
+    s = 0
+    while s < stalks {
+        a = (s as float) * 3.1416 + rand() * 1.2
+        x0 = cos(a) * 0.12
+        z0 = sin(a) * 0.12
+        tall = height * (0.9 + rand() * 0.1)
+        turn = rand() * 3.1416
+        part(1)
+        strip(mesh, x0, z0, 0.0, 0.0, 0.0, tall, 0.045, 0.025, 3, cos(turn), sin(turn))
+        if detail < 2 { strip(mesh, x0, z0, 0.0, 0.0, 0.0, tall, 0.045, 0.025, 3, cos(turn + 1.5708), sin(turn + 1.5708)) }
+        leaves = 7 - detail * 2
+        k = 0
+        while k < leaves {
+            y = 0.25 + (k as float) / (leaves as float) * (tall - 0.55)
+            la = turn + (k as float) * 2.4
+            leaf(mesh, x0, y, z0, la, 0.55 + rand() * 0.25, 0.30, 0.075, 3 - detail)
+            k = k + 1
+        }
+        // the tassel, the ramp's head colour at the top
+        part(0)
+        if detail < 2 {
+            k = 0
+            while k < 3 {
+                ta = turn + (k as float) * 2.1
+                strip(mesh, x0, z0, cos(ta) * 0.10, sin(ta) * 0.10, tall - 0.05, tall + 0.22, 0.012, 0.004, 2, 0.0 - sin(ta), cos(ta))
+                k = k + 1
+            }
+        }
+        // the cob, leaning out from the stalk, in its husk
+        ca = turn + 1.0
+        cy = tall * 0.52
+        part(2)
+        ear(mesh, x0 + cos(ca) * 0.06, z0 + sin(ca) * 0.06, cy, cy + 0.22, 0.075, ca, 0.0)
+        part(1)
+        if detail < 2 { leaf(mesh, x0, cy - 0.04, z0, ca, 0.10, 0.28, 0.05, 1) }
+        s = s + 1
+    }
+    part(0)
+    return mesh
+}
+
+// Pumpkins: vine leaves low over the ground and a ribbed orange fruit.
+pumpkin_mesh(height: float, detail: int) -> ptr {
+    mesh = core.mesh_create()
+    part(1)
+    leaves = 6 - detail * 2
+    k = 0
+    while k < leaves {
+        a = (k as float) / (leaves as float) * 6.2832 + rand() * 0.6
+        r = 0.18 + rand() * 0.15
+        leaf(mesh, cos(a) * r, 0.04, sin(a) * r, a, 0.32, 0.18 + rand() * 0.12, 0.30, 2)
+        k = k + 1
+    }
+    size = 0.19 + rand() * 0.07
+    c = core.vec3((rand() - 0.5) * 0.15, size * 0.72, (rand() - 0.5) * 0.15)
+    part(3)
+    gourd(mesh, c, size, 0.72, 8, 16 - detail * 5, 7 - detail * 2)
+    part(2)
+    strip(mesh, c.x, c.z, 0.02, 0.01, c.y + size * 0.65, c.y + size * 0.65 + 0.08, 0.035, 0.022, 1, 1.0, 0.0)
+    part(0)
+    return mesh
+}
+
+// Lavender: a round bush of thin grey-green stems, each with a violet spike.
+lavender_mesh(height: float, detail: int) -> ptr {
+    mesh = core.mesh_create()
+    stems = 14 - detail * 5
+    k = 0
+    while k < stems {
+        a = rand() * 6.2832
+        r = rand() * 0.14
+        out = 0.12 + rand() * 0.18
+        tall = height * (0.75 + rand() * 0.25)
+        x0 = cos(a) * r
+        z0 = sin(a) * r
+        lx = cos(a) * out
+        lz = sin(a) * out
+        top = tall - 0.17
+        part(1)
+        strip(mesh, x0, z0, lx * (top / tall), lz * (top / tall), 0.0, top, 0.012, 0.008, 2, 0.0 - sin(a), cos(a))
+        part(0)
+        ear(mesh, x0 + lx, z0 + lz, top, tall, 0.035, a, 0.0)
+        k = k + 1
+    }
+    part(1)
+    leaves = 8 - detail * 3
+    k = 0
+    while k < leaves {
+        a = rand() * 6.2832
+        leaf(mesh, 0.0, 0.0, 0.0, a, 0.22, 0.20, 0.035, 1)
+        k = k + 1
+    }
+    part(0)
+    return mesh
+}
+
+// The farthest clump: two crossed cards the clump's height, the stalk's
+// ramp up them, the head's colour at the top.
+card_mesh(crop: int, height: float) -> ptr {
+    mesh = core.mesh_create()
+    if crop == rules.PUMPKIN {
+        part(3)
+        gourd(mesh, core.vec3(0.0, 0.16, 0.0), 0.22, 0.72, 4, 5, 3)
+        part(0)
+        return mesh
+    }
+    w = 0.42
+    if crop == rules.SUNFLOWER || crop == rules.CORN { w = 0.5 }
+    strip(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, height, w, w * 0.9, 1, 1.0, 0.0)
+    strip(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, height, w, w * 0.9, 1, 0.0, 1.0)
+    return mesh
+}
+
+// The clump of crop `crop` at detail 0 (near), 1 or 2 (far).
+crop_mesh(crop: int, height: float, detail: int) -> ptr {
+    if crop == rules.SUNFLOWER { return sunflower_mesh(height, detail) }
+    if crop == rules.CORN { return corn_mesh(height, detail) }
+    if crop == rules.PUMPKIN { return pumpkin_mesh(height, detail) }
+    if crop == rules.LAVENDER { return lavender_mesh(height, detail) }
+    if crop == rules.BARLEY {
+        g_whiskers = 0.16
+        if detail == 1 { g_whiskers = 0.12 }
+        if detail == 2 { g_whiskers = 0.0 }
+        m = clump_mesh(height, 6 - detail * 2, 0.10, 0.034 + 0.01 * (detail as float), 0.0, detail == 0, 4 - detail * 1)
+        g_whiskers = 0.0
+        return m
+    }
+    if detail == 0 { return clump_mesh(height, 7, 0.13, 0.038, 0.07, true, 4) }
+    if detail == 1 { return clump_mesh(height, 4, 0.13, 0.05, 0.0, false, 2) }
+    return clump_mesh(height, 3, 0.15, 0.07, 0.0, false, 1)
+}
+
+crop_height(crop: int) -> float {
+    match crop {
+        0 -> { return 1.15 }
+        1 -> { return 1.25 }
+        2 -> { return 2.10 }
+        3 -> { return 2.30 }
+        4 -> { return 0.55 }
+        _ -> { return 0.85 }
+    }
 }
 
 // ── A field ────────────────────────────────────────────────────────────
@@ -136,6 +427,9 @@ struct Field {
     x1: float
     z1: float
     height: float
+    crop: int           // farm.rules' crop number
+    index: int          // farm.rules' field row
+    name: string
 }
 
 foot_x(f: *Field, k: int) -> float { return (f.feet as float[])[k * 2] }
@@ -144,6 +438,7 @@ ripeness(f: *Field, k: int) -> float { return (f.data as float[])[k * 4] }
 growth(f: *Field, k: int) -> float { return (f.data as float[])[k * 4 + 1] }
 cut(f: *Field, k: int) -> float { return (f.data as float[])[k * 4 + 2] }
 golden(f: *Field, k: int) -> bool { return ripeness(f, k) > 1.5 }
+standing(f: *Field, k: int) -> bool { return cut(f, k) < 0.5 && growth(f, k) >= 0.95 }
 
 // Clump k's numbers, kept and sent: only its range goes to the device
 // (docs/instance-uploads.md).
@@ -155,6 +450,22 @@ set_clump(f: *Field, k: int, ripe: float, grown: float, cut_now: float) {
     _ok = core.model_set_instance_data(f.model as *Model, k, ripe, grown, cut_now, 0.0)
 }
 
+// Whether (x, z) is in the field, `margin` metres round it counted in.
+inside(f: *Field, x: float, z: float, margin: float) -> bool {
+    return x >= f.x0 - margin && x <= f.x1 + margin && z >= f.z0 - margin && z <= f.z1 + margin
+}
+
+// The share of the field standing ripe: 0 to 1.
+standing_share(f: *Field) -> float {
+    n = 0
+    k = 0
+    while k < f.count {
+        if standing(f, k) { n = n + 1 }
+        k = k + 1
+    }
+    return (n as float) / (f.count as float)
+}
+
 // How ripe a clump at (x, z) starts: mostly gold, in broad patches.
 start_ripeness(x: float, z: float) -> float {
     r = 0.88 + 0.10 * sin(x * 0.13 + 0.7) * cos(z * 0.11 - 0.3) + (rand() - 0.5) * 0.12
@@ -163,12 +474,54 @@ start_ripeness(x: float, z: float) -> float {
     return r
 }
 
-// A field of `count` clumps of wheat over the rectangle, in rows along x
-// (the original's rowAxis), jittered, each turned and sized its own way.
-wheat_field(e: *Engine, x0: float, z0: float, x1: float, z1: float, count: int, name: string) -> *Field {
-    height = 1.15
+// A crop's hooks, its colours (linear) after the original's palettes
+// (data.js CROPS).
+crop_hooks(crop: int, name: string, height: float) -> *LitHooks {
+    sheen_k = core.env_float("AMBERWICK_SHEEN", 0.12)
+    if crop == rules.BARLEY {
+        return crophooks.crop(name, height, vec3(0.35, 0.50, 0.16), vec3(0.66, 0.56, 0.26), vec3(0.12, 0.10, 0.04),
+                              vec3(0.9, 0.8, 0.5), sheen_k, vec3(0.8, 0.6, 0.2), vec3(0.30, 0.29, 0.15), vec3(0.6, 0.5, 0.2))
+    }
+    if crop == rules.SUNFLOWER {
+        return crophooks.crop(name, height, vec3(0.20, 0.35, 0.08), vec3(0.85, 0.52, 0.03), vec3(0.05, 0.10, 0.025),
+                              vec3(0.9, 0.7, 0.2), sheen_k * 0.5, vec3(0.8, 0.5, 0.1), vec3(0.10, 0.17, 0.045), vec3(0.06, 0.03, 0.012))
+    }
+    if crop == rules.CORN {
+        return crophooks.crop(name, height, vec3(0.20, 0.38, 0.08), vec3(0.50, 0.55, 0.15), vec3(0.07, 0.13, 0.035),
+                              vec3(0.7, 0.8, 0.3), sheen_k * 0.6, vec3(0.8, 0.6, 0.1), vec3(0.17, 0.27, 0.07), vec3(0.85, 0.62, 0.14))
+    }
+    if crop == rules.PUMPKIN {
+        return crophooks.crop(name, height, vec3(0.15, 0.30, 0.06), vec3(0.70, 0.22, 0.04), vec3(0.05, 0.07, 0.025),
+                              vec3(0.9, 0.5, 0.2), 0.0, vec3(0.9, 0.5, 0.1), vec3(0.11, 0.16, 0.05), vec3(0.16, 0.11, 0.04))
+    }
+    if crop == rules.LAVENDER {
+        return crophooks.crop(name, height, vec3(0.20, 0.28, 0.18), vec3(0.33, 0.13, 0.55), vec3(0.05, 0.07, 0.045),
+                              vec3(0.6, 0.45, 0.8), sheen_k * 0.6, vec3(0.7, 0.5, 0.9), vec3(0.13, 0.17, 0.10), vec3(0.3, 0.2, 0.4))
+    }
+    return crophooks.crop(name, height,
+                          vec3(0.30, 0.48, 0.12),         // green shoots
+                          vec3(0.72, 0.40, 0.09),         // deep gold
+                          vec3(0.09, 0.055, 0.02),        // the dark foot
+                          vec3(0.9, 0.62, 0.25), sheen_k, // the gust's sheen
+                          vec3(0.8, 0.5, 0.12),           // a golden ear's glow
+                          vec3(0.30, 0.30, 0.10), vec3(0.7, 0.5, 0.1))
+}
+
+// Field row `index` of farm.rules' table: its clumps planted in rows over
+// its rectangle (along x or z, the original's rowAxis), jittered, each
+// turned and sized its own way.
+field(e: *Engine, index: int, golden_odds: int) -> *Field {
+    crop = rules.field_crop(index)
+    name = rules.field_name(index)
+    count = rules.field_clumps(index)
+    if core.env_int("AMBERWICK_CROP_SCALE", 100) != 100 { count = count * core.env_int("AMBERWICK_CROP_SCALE", 100) / 100 }
+    x0 = rules.field_rect(index, 0)
+    z0 = rules.field_rect(index, 1)
+    x1 = rules.field_rect(index, 2)
+    z1 = rules.field_rect(index, 3)
+    height = crop_height(crop)
     m = core.model_new()
-    core.model_set_mesh(m, clump_mesh(height, 7, 0.13, 0.038, 0.07, true, 4))
+    core.model_set_mesh(m, crop_mesh(crop, height, 0))
     core.model_set_name(m, name)
     core.model_matte(m, 1.0, 1.0, 1.0)
     core.model_set_double_sided(m, true)
@@ -183,11 +536,19 @@ wheat_field(e: *Engine, x0: float, z0: float, x1: float, z1: float, count: int, 
     f.x1 = x1
     f.z1 = z1
     f.height = height
-    w = x1 - x0
-    d = z1 - z0
-    // rows across z, clumps along x: the original's 0.55 m along a row and
-    // 0.75 m between rows, in proportion
-    rows = (sqrt((count as float) * d / w * 0.55 / 0.75) + 0.5) as int
+    f.crop = crop
+    f.index = index
+    f.name = string.copy(name)
+    // `along` is the rows' way, `across` the other; the original's 0.55 m
+    // along a row and 0.75 m between rows, in proportion
+    along = x1 - x0
+    across = z1 - z0
+    if !rules.field_rows_x(index) {
+        along = z1 - z0
+        across = x1 - x0
+    }
+    rows = (sqrt((count as float) * across / along * 0.55 / 0.75) + 0.5) as int
+    if rows < 1 { rows = 1 }
     per = count / rows
     feet = f.feet as float[]
     k = 0
@@ -198,32 +559,51 @@ wheat_field(e: *Engine, x0: float, z0: float, x1: float, z1: float, count: int, 
             row = rows - 1
             col = k - (rows - 1) * per
         }
-        x = x0 + 0.4 + ((col as float) + 0.5 + (rand() - 0.5) * 0.7) / (per as float) * (w - 0.8)
-        z = z0 + 0.4 + ((row as float) + 0.5 + (rand() - 0.5) * 0.56) / (rows as float) * (d - 0.8)
+        a = 0.4 + ((col as float) + 0.5 + (rand() - 0.5) * 0.7) / (per as float) * (along - 0.8)
+        b = 0.4 + ((row as float) + 0.5 + (rand() - 0.5) * 0.56) / (rows as float) * (across - 0.8)
+        x = x0 + a
+        z = z0 + b
+        if !rules.field_rows_x(index) {
+            x = x0 + b
+            z = z0 + a
+        }
         size = 0.88 + rand() * 0.24
         turn = core.quat_from_euler(0.0, rand() * 6.283, 0.0)
         core.model_set_instance_transform(m, k, core.vec3(x, land.ground_at(x, z), z), core.vec3(size, size, size), turn)
         feet[k * 2] = x
         feet[k * 2 + 1] = z
         ripe = start_ripeness(x, z)
-        if (rand() * (GOLDEN_ODDS as float)) < 1.0 { ripe = 2.0 }
+        if crop != rules.PUMPKIN && (rand() * (golden_odds as float)) < 1.0 { ripe = 2.0 }
         set_clump(f, k, ripe, 1.0, 0.0)
         k = k + 1
     }
-    // the cheaper shapes: three stalks and a plain ear past 28 m, two past 70
+    // the cheaper shapes past 28 m and 70 m
+    near = 28.0
+    if crop == rules.SUNFLOWER || crop == rules.CORN { near = 36.0 }
+    near = near * lod_scale()
     lods = core.env_int("AMBERWICK_CROP_LODS", 1) != 0
-    if lods { _l1 = core.model_add_instance_lod(m, clump_mesh(height, 4, 0.13, 0.05, 0.0, false, 2), 28.0) }
-    if lods { _l2 = core.model_add_instance_lod(m, clump_mesh(height, 3, 0.15, 0.07, 0.0, false, 1), 70.0) }
-    h = crophooks.crop(name, height,
-                       vec3(0.30, 0.48, 0.12),         // green shoots
-                       vec3(0.72, 0.40, 0.09),         // deep gold
-                       vec3(0.09, 0.055, 0.02),        // the dark foot
-                       vec3(0.9, 0.62, 0.25), core.env_float("AMBERWICK_SHEEN", 0.12),    // the gust's sheen
-                       vec3(0.8, 0.5, 0.12))           // a golden ear's glow
+    if lods { _l1 = core.model_add_instance_lod(m, crop_mesh(crop, height, 1), near) }
+    if lods { _l2 = core.model_add_instance_lod(m, crop_mesh(crop, height, 2), near * 2.5) }
+    if lods { _l3 = core.model_add_instance_lod(m, card_mesh(crop, height), near * 5.0) }
+    // the shadow maps draw the cheap far shape: a clump's shadow is a soft
+    // smudge at the distance a shadow map texel covers
+    if core.env_int("AMBERWICK_CROP_SHADOW_MESH", 1) != 0 { core.model_set_shadow_mesh(m, crop_mesh(crop, height, 2)) }
+    h = crop_hooks(crop, name, height)
     f.hooks = h as ptr
     if core.env_int("AMBERWICK_CROP_HOOKS", 1) != 0 { lithooks.attach(m, h, cropspirv.crop()) { } }
-    if !core.model_has_lit_hooks(m) { println("amberwick: the crop hooks were refused; the wheat stands still") }
+    if !core.model_has_lit_hooks(m) { println("amberwick: the crop hooks were refused; ${name} stands still") }
     if core.env_int("AMBERWICK_CROP_SHADOWS", 1) == 0 { core.model_set_casts_shadow(m, false) }
     engine.engine_add_model(e, m)
     return f
 }
+
+// How far the cheaper shapes start, as a share of the full distances:
+// AMBERWICK_LOD_SCALE, else the quality's (farm.crops.set_lod_scale).
+var g_lod_scale = 1.0
+
+set_lod_scale(k: float) { g_lod_scale = k }
+
+lod_scale() -> float { return core.env_float("AMBERWICK_LOD_SCALE", g_lod_scale) }
+
+// The home field, as it always was.
+wheat_field(e: *Engine) -> *Field { return field(e, 0, rules.GOLDEN_ODDS) }

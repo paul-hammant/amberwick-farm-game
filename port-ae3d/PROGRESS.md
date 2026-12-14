@@ -114,8 +114,45 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
 - To check by hand: the feel of the swing, the mouse look, the sounds
   (heard by no one yet: the Mac's volume was down).
 
+## Phase 5: progression (done)
+
+- `farm.rules` now holds the original's tables as data (data.js): 25 shop
+  items with their prerequisites, 13 skills (three branches of three and
+  four combos), 14 journal goals, 12 milestones, the six fields and their
+  crops' prices and regrowth times. What a skill or an upgrade does is a
+  function of the ledger: blade reach, arc, swing time (Rhythm stacks,
+  Momentum), gather radius, Magnetic Grain, Swift Harvest, Golden Touch,
+  prices, sack capacity (bigger sack, cart, Deep Pockets), fertilizer.
+  tests/test_progress.ae (53 checks), proved by breaking the cart's capacity
+  and the prerequisite check and watching four checks fail.
+- Six fields, each its own crop and its own clump (farm.crops): wheat,
+  barley (paler, whiskers), sunflowers (tall stem, big leaves, dark disc,
+  yellow petals), corn (tall, long leaves, tassel, a cob), pumpkins (ribbed
+  orange fruit on vine leaves) and lavender (grey-green bushes, violet
+  spikes). One compiled shader serves them all: the hooks gained a leaf and
+  an accent colour and read which part of the plant a vertex is from its u
+  (stalk, leaf, accent, head), which both renderers carry. Four shapes a
+  crop by distance, the last a crossed card.
+- Fields not owned stand ripe behind a FOR SALE sign (farm.fieldsigns: the
+  words are world text on the board). Hold E at the sign to buy; the sign
+  comes down with a sparkle. A swing into a field not owned names its price.
+  Pumpkins are picked with E, not cut.
+- The shop at the stall, the skill tree (Tab) and the journal (J) are the
+  engine's menus with rows the game draws (farm.screens).
+- HUD: level and XP bar, a pulsing skill-point badge, the next-goal chip
+  ("Bigger Sack - $180 more", gold when it can be bought), the field you
+  stand in with how much of it stands ripe, milestone banners, journal
+  rewards as toasts.
+- Shadows reach 160 m from the camera (they had been fitted to the whole
+  valley).
+- Shots: shots/p5-fields (all six from above), p5-sunflower, p5-corn,
+  p5-pumpkin, p5-lavender, p5-barley, p5-sign, p5-bought, p5-shop, p5-skills.
+- Demos: `AMBERWICK_DEMO=3` opens the shop, `=4` the skill tree, `=5` the
+  journal, `=6` buys the field whose sign is in front ($1,500 to spend).
+- Frame rate, all six fields: Vulkan 106-120 fps; OpenGL 25 fps in the yard
+  and 38 from above (ENGINE_GAPS.md 4).
+
 ## Next
 
-Phase 5: progression (shop, sack/cart upgrades, XP and levels in the HUD,
-the skill tree, buying fields with all six crops, the journal, milestones,
-the next-goal chip).
+Set dressing: trees, the pond's water, the windmill, the far village; then
+Phase 6: the tractor and the combine.

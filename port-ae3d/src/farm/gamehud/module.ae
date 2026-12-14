@@ -3,7 +3,11 @@
 // bottom left, counting up to what it is after a sale, the sack's bar
 // under it (flashing when full), the prompt pill for what is in reach (its
 // key in a little square, the action, the price), the count of a big
-// swing, a toast for news, and a soft dot in the middle.
+// swing, a toast for news, and a soft dot in the middle. Top left the
+// level, its XP bar and the skill points waiting (Tab); top right the next
+// goal (the cheapest useful thing in the shop and what it still costs) and
+// the field you stand in with how much of it stands ripe; a milestone's
+// banner across the top for a few seconds.
 
 import std.string
 import ae3d.core
@@ -24,6 +28,12 @@ struct GameHud {
     toast_t: float
     clock: float
     full_flash: float
+    next_text: string          // the next goal's chip, "" for none
+    next_ready: bool           // it can be bought now
+    field_text: string         // the field stood in, "" for none
+    banner_title: string
+    banner_words: string
+    banner_t: float
 }
 
 game_hud() -> *GameHud {
@@ -35,6 +45,12 @@ game_hud() -> *GameHud {
     g.toast_t = 10.0
     g.clock = 0.0
     g.full_flash = 0.0
+    g.next_text = ""
+    g.next_ready = false
+    g.field_text = ""
+    g.banner_title = ""
+    g.banner_words = ""
+    g.banner_t = 10.0
     return g
 }
 
@@ -43,6 +59,22 @@ swing_count(g: *GameHud, n: int) {
         g.count = n
         g.count_t = 0.0
     }
+}
+
+// A milestone's banner.
+banner(g: *GameHud, title: string, words: string) {
+    g.banner_title = string.copy(title)
+    g.banner_words = string.copy(words)
+    g.banner_t = 0.0
+}
+
+next_goal(g: *GameHud, text: string, ready: bool) {
+    if text != g.next_text { g.next_text = string.copy(text) }
+    g.next_ready = ready
+}
+
+field(g: *GameHud, text: string) {
+    if text != g.field_text { g.field_text = string.copy(text) }
 }
 
 say(g: *GameHud, words: string) {
@@ -57,6 +89,7 @@ draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: stri
     g.clock = g.clock + delta
     g.count_t = g.count_t + delta
     g.toast_t = g.toast_t + delta
+    g.banner_t = g.banner_t + delta
     // the money counts up quickly to what it is, and drops at once
     gap = l.money - g.shown_money
     if gap < 0.0 || gap < 0.5 {
@@ -101,6 +134,34 @@ draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: stri
     if g.toast_t > 2.8 { toast_alpha = (3.5 - g.toast_t) / 0.7 }
     toast_w = 0.0
     if show_toast { toast_w = hud.measure_width(ui, g.toast, 20.0 * k) / k + 40.0 }
+    // the level, top left
+    need = rules.xp_for_level(l.level)
+    xp_share = (l.xp as float) / (need as float)
+    if xp_share > 1.0 { xp_share = 1.0 }
+    points = l.points > 0
+    points_words = "Tab  ${l.points} skill point"
+    if l.points > 1 { points_words = "Tab  ${l.points} skill points" }
+    // the next goal and the field, top right
+    show_next = g.next_text != ""
+    next_w = 0.0
+    if show_next { next_w = hud.measure_width(ui, g.next_text, 15.0 * k) / k + 76.0 }
+    show_field = g.field_text != ""
+    field_w = 0.0
+    if show_field { field_w = hud.measure_width(ui, g.field_text, 14.0 * k) / k + 28.0 }
+    next_colour = dim
+    if g.next_ready { next_colour = gold }
+    // a milestone's banner
+    show_banner = g.banner_t < 4.5 && g.banner_title != ""
+    banner_alpha = 1.0
+    if g.banner_t < 0.3 { banner_alpha = g.banner_t / 0.3 }
+    if g.banner_t > 3.8 { banner_alpha = (4.5 - g.banner_t) / 0.7 }
+    banner_w = 0.0
+    if show_banner {
+        banner_w = hud.measure_width(ui, g.banner_words, 16.0 * k) / k + 80.0
+        tw = hud.measure_width(ui, g.banner_title, 30.0 * k) / k + 80.0
+        if tw > banner_w { banner_w = tw }
+        if banner_w < 360.0 { banner_w = 360.0 }
+    }
 
     hudvg.draw(ui) {
         group() {
@@ -153,13 +214,64 @@ draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: stri
                     outline(2.0, hud.rgba(0.2, 0.12, 0.02, 0.6 * count_alpha))
                 }
             }
+            // the level, its XP and the skill points, top left
+            panel(18.0, 18.0, 190.0, 48.0) {
+                radius(12.0)
+                fill(glass)
+                stroke(1.0, rim)
+                text(14.0, 8.0, 17.0, "Level ${l.level}") { colour(cream) }
+                text(176.0, 11.0, 11.0, "${l.xp} / ${need} XP") { right() colour(dim) }
+                panel(14.0, 33.0, 162.0, 6.0) {
+                    radius(3.0)
+                    fill(hud.rgba(1.0, 1.0, 1.0, 0.12))
+                }
+                panel(14.0, 33.0, 162.0 * xp_share, 6.0) {
+                    radius(3.0)
+                    fill(hud.rgba(0.55, 0.85, 0.40, 1.0))
+                }
+            }
+            if points {
+                panel(18.0, 72.0, 190.0, 26.0) {
+                    radius(13.0)
+                    fill(hud.rgba(0.95, 0.70, 0.22, 0.85 + 0.15 * sin(g.clock * 4.0)))
+                    text(95.0, 13.0, 13.0, points_words) { centre() colour(hud.rgba(0.18, 0.11, 0.03, 1.0)) }
+                }
+            }
+            // the next goal, top right
+            if show_next {
+                panel(sw - 18.0 - next_w, 18.0, next_w, 34.0) {
+                    radius(17.0)
+                    fill(glass)
+                    stroke(1.0, rim)
+                    text(16.0, 11.0, 11.0, "NEXT") { colour(gold) }
+                    text(56.0, 8.0, 15.0, g.next_text) { colour(next_colour) }
+                }
+            }
+            if show_field {
+                panel(sw - 18.0 - field_w, 58.0, field_w, 28.0) {
+                    radius(14.0)
+                    fill(glass)
+                    text(14.0, 6.0, 14.0, g.field_text) { colour(cream) }
+                }
+            }
+            // a milestone's banner
+            if show_banner {
+                panel(sw * 0.5 - banner_w * 0.5, sh * 0.2, banner_w, 84.0) {
+                    radius(16.0)
+                    fill(hud.rgba(0.20, 0.13, 0.04, 0.82 * banner_alpha))
+                    stroke(2.0, hud.rgba(1.0, 0.82, 0.40, 0.9 * banner_alpha))
+                    text(banner_w * 0.5, 16.0, 11.0, "MILESTONE") { centre() colour(hud.rgba(1.0, 0.82, 0.40, banner_alpha)) }
+                    text(banner_w * 0.5, 40.0, 30.0, g.banner_title) { centre() colour(hud.rgba(1.0, 0.95, 0.80, banner_alpha)) }
+                    text(banner_w * 0.5, 68.0, 16.0, g.banner_words) { centre() colour(hud.rgba(0.95, 0.85, 0.65, banner_alpha)) }
+                }
+            }
             // a toast, top middle
             if show_toast {
                 panel(sw * 0.5 - toast_w * 0.5, 24.0, toast_w, 40.0) {
                     radius(20.0)
                     fill(hud.rgba(0.08, 0.07, 0.05, 0.62 * toast_alpha))
                     stroke(1.0, hud.rgba(1.0, 0.85, 0.45, 0.4 * toast_alpha))
-                    text(toast_w * 0.5, 9.0, 20.0, g.toast) { centre() colour(hud.rgba(1.0, 0.92, 0.70, toast_alpha)) }
+                    text(toast_w * 0.5, 20.0, 20.0, g.toast) { centre() colour(hud.rgba(1.0, 0.92, 0.70, toast_alpha)) }
                 }
             }
         }

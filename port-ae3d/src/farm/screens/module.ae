@@ -1,0 +1,327 @@
+// farm.screens: the shop, the skill tree and the farm journal, as the
+// engine's menus (ae3d.menu, docs/menu-scroll.md). Each is a list in a
+// panel whose rows the game draws itself: a shop row its name, what it
+// does and its price (or why not yet); a skill its branch's colour, what it
+// does and what it needs; a goal its progress bar and reward. A click (or
+// Enter) on a row buys it or learns it. While one is open the game's input
+// rests (ae3d.input is blocked under a menu), so the click that buys swings
+// nothing. Escape or Close puts it away.
+
+import std.string
+import ae3d.core
+import ae3d.engine
+import ae3d.hud
+import ae3d.menu
+import ae3d.menu (Menu, Scroll, MenuStack, Theme)
+import farm.rules
+import farm.rules (Ledger)
+
+struct Screens {
+    ledger: ptr                // *Ledger
+    shop: ptr                  // *Menu
+    shop_list: ptr             // *Scroll
+    shop_close: int
+    skills: ptr
+    skill_list: ptr
+    skill_close: int
+    skill_points: int          // the label saying how many points
+    journal: ptr
+    journal_list: ptr
+    journal_close: int
+    bought: int                // the shop row bought this frame, or -1
+    learnt: int                // the skill row learnt this frame, or -1
+    refused: string            // why a click bought nothing, or ""
+}
+
+// The farm's colours on the engine's menus: warm wood and cream.
+farm_theme() -> Theme {
+    return Theme {
+        dim_screen: hud.rgba(0.05, 0.03, 0.0, 0.40),
+        panel: hud.rgba(0.13, 0.10, 0.07, 0.95),
+        panel_line: hud.rgba(0.62, 0.48, 0.28, 1.0),
+        face: hud.rgba(0.24, 0.19, 0.13, 1.0),
+        face_hover: hud.rgba(0.33, 0.26, 0.17, 1.0),
+        face_down: hud.rgba(0.17, 0.13, 0.09, 1.0),
+        text: hud.rgba(1.0, 0.95, 0.84, 1.0),
+        text_dim: hud.rgba(0.72, 0.64, 0.52, 1.0),
+        accent: hud.rgba(0.98, 0.76, 0.30, 1.0),
+        field: hud.rgba(0.08, 0.06, 0.04, 1.0)
+    }
+}
+
+const ROW_GAP = 3.0
+
+cream() -> Vec4 { return hud.rgba(1.0, 0.95, 0.84, 1.0) }
+dim() -> Vec4 { return hud.rgba(0.72, 0.64, 0.52, 1.0) }
+gold() -> Vec4 { return hud.rgba(0.98, 0.78, 0.32, 1.0) }
+green() -> Vec4 { return hud.rgba(0.55, 0.85, 0.40, 1.0) }
+red() -> Vec4 { return hud.rgba(0.95, 0.45, 0.35, 1.0) }
+
+row_face(o: *Hud, x: float, y: float, w: float, h: float, state: int, s: float) {
+    face = hud.rgba(0.20, 0.16, 0.11, 1.0)
+    if (state & menu.ROW_HOVERED) != 0 { face = hud.rgba(0.29, 0.23, 0.15, 1.0) }
+    if (state & menu.ROW_PRESSED) != 0 { face = hud.rgba(0.15, 0.12, 0.08, 1.0) }
+    hud.round_rect(o, x, y, w, h, 6.0 * s, face)
+    if (state & menu.ROW_SELECTED) != 0 && (state & menu.ROW_FOCUSED) != 0 {
+        hud.rect_outline(o, x, y, w, h, 1.0 * s, gold())
+    }
+}
+
+// ── The shop ───────────────────────────────────────────────────────────
+
+draw_shop_row(context: ptr, o: *Hud, row: int, x: float, y: float, w: float, h: float, state: int) {
+    sc = context as *Screens
+    l = sc.ledger as *Ledger
+    s = hud.px(o, 1.0)
+    row_face(o, x, y, w, h, state, s)
+    why = rules.why_not(l, row)
+    owned = why == "Owned"
+    name_colour = cream()
+    if owned { name_colour = dim() }
+    // the kind's swatch at the left
+    kind = rules.shop_kind(row)
+    sw = hud.rgba(0.85, 0.70, 0.35, 1.0)
+    if kind == "field" { sw = hud.rgba(0.55, 0.75, 0.30, 1.0) }
+    if kind == "machine" { sw = hud.rgba(0.85, 0.25, 0.18, 1.0) }
+    if kind == "finale" { sw = hud.rgba(1.0, 0.84, 0.30, 1.0) }
+    if kind == "prop" || kind == "tool" { sw = hud.rgba(0.45, 0.62, 0.85, 1.0) }
+    if kind == "consumable" { sw = hud.rgba(0.70, 0.55, 0.85, 1.0) }
+    hud.round_rect(o, x + 10.0 * s, y + 12.0 * s, 10.0 * s, h - 24.0 * s, 3.0 * s, sw)
+    _a = hud.text(o, x + 30.0 * s, y + 7.0 * s, 17.0 * s, rules.shop_name(row), name_colour)
+    _b = hud.text(o, x + 30.0 * s, y + 30.0 * s, 12.5 * s, rules.shop_words(row), dim())
+    price = "$${rules.dollars(rules.shop_price(row))}"
+    pc = gold()
+    tail = ""
+    if owned {
+        price = "Owned"
+        pc = green()
+    } else if why != "" {
+        pc = dim()
+        tail = why
+    }
+    _c = hud.text_box(o, x, y + 8.0 * s, w - 14.0 * s, 17.0 * s, price, pc, hud.ALIGN_RIGHT)
+    if tail != "" { _d = hud.text_box(o, x, y + 31.0 * s, w - 14.0 * s, 12.0 * s, tail, red(), hud.ALIGN_RIGHT) }
+}
+
+// ── The skill tree ─────────────────────────────────────────────────────
+
+// The list's rows: a branch's heading before its skills. Row -> skill row,
+// or -(branch + 1) for a heading.
+const SKILL_ROWS = 17
+
+skill_at(row: int) -> int {
+    // gathering: heading 0, skills 1..3; cutting: 4, 5..7; selling: 8, 9..11;
+    // combos: 12, 13..16
+    if row == 0 { return 0 - 1 }
+    if row <= 3 { return row - 1 }
+    if row == 4 { return 0 - 2 }
+    if row <= 7 { return row - 2 }
+    if row == 8 { return 0 - 3 }
+    if row <= 11 { return row - 3 }
+    if row == 12 { return 0 - 4 }
+    return row - 4
+}
+
+branch_colour(branch: string) -> Vec4 {
+    if branch == "gathering" { return hud.rgba(0.50, 0.82, 0.38, 1.0) }
+    if branch == "cutting" { return hud.rgba(0.98, 0.78, 0.30, 1.0) }
+    if branch == "selling" { return hud.rgba(0.92, 0.42, 0.32, 1.0) }
+    return hud.rgba(0.70, 0.60, 0.95, 1.0)
+}
+
+branch_title(b: int) -> string {
+    if b == 1 { return "GATHERING" }
+    if b == 2 { return "CUTTING" }
+    if b == 3 { return "SELLING" }
+    return "COMBOS - one skill from each of two branches"
+}
+
+draw_skill_row(context: ptr, o: *Hud, row: int, x: float, y: float, w: float, h: float, state: int) {
+    sc = context as *Screens
+    l = sc.ledger as *Ledger
+    s = hud.px(o, 1.0)
+    k = skill_at(row)
+    if k < 0 {
+        b = 0 - k
+        branch = "combo"
+        if b == 1 { branch = "gathering" }
+        if b == 2 { branch = "cutting" }
+        if b == 3 { branch = "selling" }
+        _t = hud.text(o, x + 6.0 * s, y + h * 0.35, 13.0 * s, branch_title(b), branch_colour(branch))
+        return
+    }
+    row_face(o, x, y, w, h, state, s)
+    bc = branch_colour(rules.skill_branch(k))
+    why = rules.why_not_skill(l, k)
+    learnt = why == "Learnt"
+    // a node on the branch's line: filled when learnt, a ring when it can be
+    line_x = x + 22.0 * s
+    if rules.skill_branch(k) != "combo" {
+        hud.rect(o, line_x - 1.5 * s, y - ROW_GAP * s, 3.0 * s, h + ROW_GAP * s, hud.rgba(bc.x, bc.y, bc.z, 0.35))
+    }
+    hud.circle(o, line_x, y + h * 0.5, 9.0 * s, hud.style(hud.rgba(0.12, 0.09, 0.06, 1.0)))
+    if learnt {
+        hud.circle(o, line_x, y + h * 0.5, 7.0 * s, hud.style(bc))
+    } else if why == "" {
+        hud.circle(o, line_x, y + h * 0.5, 7.0 * s, hud.style(hud.rgba(bc.x, bc.y, bc.z, 0.45)))
+    }
+    name_colour = cream()
+    if !learnt && why != "" && why != "No skill points" { name_colour = dim() }
+    _a = hud.text(o, x + 42.0 * s, y + 6.0 * s, 16.0 * s, rules.skill_name(k), name_colour)
+    _b = hud.text(o, x + 42.0 * s, y + 27.0 * s, 12.5 * s, rules.skill_words(k), dim())
+    tag = "1 point"
+    tc = gold()
+    if learnt {
+        tag = "Learnt"
+        tc = green()
+    } else if why != "" {
+        tag = why
+        tc = dim()
+        if string.starts_with(why, "Needs") == 1 { tc = red() }
+    }
+    _c = hud.text_box(o, x, y + 15.0 * s, w - 14.0 * s, 13.0 * s, tag, tc, hud.ALIGN_RIGHT)
+}
+
+// ── The journal ────────────────────────────────────────────────────────
+
+draw_goal_row(context: ptr, o: *Hud, row: int, x: float, y: float, w: float, h: float, state: int) {
+    sc = context as *Screens
+    l = sc.ledger as *Ledger
+    s = hud.px(o, 1.0)
+    goals = rules.goal_count()
+    if row == goals {
+        _t = hud.text(o, x + 6.0 * s, y + h * 0.35, 13.0 * s, "MILESTONES", gold())
+        return
+    }
+    row_face(o, x, y, w, h, 0, s)
+    if row > goals {
+        m = row - goals - 1
+        done = (l.milestones_done as int[])[m] != 0
+        c = dim()
+        if done { c = cream() }
+        _a = hud.text(o, x + 14.0 * s, y + 6.0 * s, 15.0 * s, rules.milestone_title(m), c)
+        _b = hud.text(o, x + 14.0 * s, y + 26.0 * s, 12.0 * s, rules.milestone_words(m), dim())
+        if done { _c = hud.text_box(o, x, y + 14.0 * s, w - 14.0 * s, 13.0 * s, "Reached", green(), hud.ALIGN_RIGHT) }
+        return
+    }
+    done = rules.goal_done(l, row)
+    p = rules.goal_progress(l, row)
+    c = cream()
+    if done { c = dim() }
+    _a = hud.text(o, x + 14.0 * s, y + 6.0 * s, 15.0 * s, rules.goal_title(row), c)
+    reward = "+$${rules.dollars(rules.goal_reward(row))}"
+    rc = gold()
+    if done {
+        reward = "Done"
+        rc = green()
+    }
+    _b = hud.text_box(o, x, y + 7.0 * s, w - 14.0 * s, 14.0 * s, reward, rc, hud.ALIGN_RIGHT)
+    bw = w - 28.0 * s
+    hud.round_rect(o, x + 14.0 * s, y + h - 13.0 * s, bw, 6.0 * s, 3.0 * s, hud.rgba(1.0, 1.0, 1.0, 0.10))
+    bar = gold()
+    if done { bar = green() }
+    if p > 0.0 { hud.round_rect(o, x + 14.0 * s, y + h - 13.0 * s, bw * p, 6.0 * s, 3.0 * s, bar) }
+}
+
+// ── Building them ──────────────────────────────────────────────────────
+
+screens(e: *Engine, l: *Ledger) -> *Screens {
+    sc = heap.new(Screens)
+    sc.ledger = l as ptr
+    sc.bought = 0 - 1
+    sc.learnt = 0 - 1
+    sc.refused = ""
+    menu.set_theme(engine.engine_menus(e), farm_theme())
+
+    shop = menu.menu_new("shop")
+    menu.set_panel(shop, hud.CENTRE, 0.0, 0.0, 600.0, 560.0)
+    _t = menu.label(shop, "THE FARM SHOP", hud.CENTRE, 0.0, 0.0 - 250.0, 560.0, 30.0)
+    sc.shop_list = menu.scroll_list(shop, hud.CENTRE, 0.0, 0.0 - 8.0, 560.0, 420.0) {
+        rows(rules.shop_count(), 52.0)
+        gap(ROW_GAP)
+        draw_rows(draw_shop_row, sc as ptr)
+        scrollbar(6.0)
+        smooth(14.0)
+        start_row(0)
+    } as ptr
+    sc.shop_close = menu.button(shop, "Close", hud.CENTRE, 0.0, 240.0, 200.0, 36.0)
+    sc.shop = shop as ptr
+
+    skills = menu.menu_new("skills")
+    menu.set_panel(skills, hud.CENTRE, 0.0, 0.0, 600.0, 580.0)
+    _s = menu.label(skills, "SKILL TREE", hud.CENTRE, 0.0, 0.0 - 262.0, 560.0, 30.0)
+    sc.skill_points = menu.label(skills, "", hud.CENTRE, 0.0, 0.0 - 232.0, 560.0, 22.0)
+    sc.skill_list = menu.scroll_list(skills, hud.CENTRE, 0.0, 0.0, 560.0, 420.0) {
+        rows(SKILL_ROWS, 48.0)
+        gap(ROW_GAP)
+        draw_rows(draw_skill_row, sc as ptr)
+        scrollbar(6.0)
+        smooth(14.0)
+        start_row(1)
+    } as ptr
+    k = 0
+    while k < SKILL_ROWS {
+        if skill_at(k) < 0 { menu.row_height(sc.skill_list as *Scroll, k, 30.0) }
+        k = k + 1
+    }
+    sc.skill_close = menu.button(skills, "Close", hud.CENTRE, 0.0, 252.0, 200.0, 36.0)
+    sc.skills = skills as ptr
+
+    journal = menu.menu_new("journal")
+    menu.set_panel(journal, hud.CENTRE, 0.0, 0.0, 600.0, 580.0)
+    _j = menu.label(journal, "FARM JOURNAL", hud.CENTRE, 0.0, 0.0 - 262.0, 560.0, 30.0)
+    sc.journal_list = menu.scroll_list(journal, hud.CENTRE, 0.0, 0.0 - 10.0, 560.0, 450.0) {
+        rows(rules.goal_count() + 1 + rules.milestone_count(), 44.0)
+        gap(ROW_GAP)
+        draw_rows(draw_goal_row, sc as ptr)
+        scrollbar(6.0)
+        smooth(14.0)
+    } as ptr
+    menu.row_height(sc.journal_list as *Scroll, rules.goal_count(), 30.0)
+    sc.journal_close = menu.button(journal, "Close", hud.CENTRE, 0.0, 252.0, 200.0, 36.0)
+    sc.journal = journal as ptr
+    return sc
+}
+
+// ── Opening and reading them ───────────────────────────────────────────
+
+open_menu(e: *Engine, m: *Menu, list: *Scroll) {
+    menus = engine.engine_menus(e)
+    if menu.is_open(menus) { return }
+    menu.push(menus, m)
+    menu.set_focus(m, menu.list_widget(list))
+}
+
+open_shop(sc: *Screens, e: *Engine) { open_menu(e, sc.shop as *Menu, sc.shop_list as *Scroll) }
+open_skills(sc: *Screens, e: *Engine) { open_menu(e, sc.skills as *Menu, sc.skill_list as *Scroll) }
+open_journal(sc: *Screens, e: *Engine) { open_menu(e, sc.journal as *Menu, sc.journal_list as *Scroll) }
+
+is_open(e: *Engine) -> bool { return menu.is_open(engine.engine_menus(e)) }
+
+// The frame's clicks: what was bought or learnt (in `bought`, `learnt`,
+// `refused`), and the Close buttons.
+update(sc: *Screens, e: *Engine) {
+    l = sc.ledger as *Ledger
+    menus = engine.engine_menus(e)
+    sc.bought = 0 - 1
+    sc.learnt = 0 - 1
+    sc.refused = ""
+    picked = menu.picked(sc.shop_list as *Scroll)
+    if picked >= 0 {
+        why = rules.buy(l, picked)
+        if why == "" { sc.bought = picked } else { sc.refused = why }
+    }
+    picked_skill = menu.picked(sc.skill_list as *Scroll)
+    if picked_skill >= 0 && skill_at(picked_skill) >= 0 {
+        why = rules.learn(l, skill_at(picked_skill))
+        if why == "" { sc.learnt = skill_at(picked_skill) } else { sc.refused = why }
+    }
+    points = "No skill points - each level gives one"
+    if l.points == 1 { points = "1 skill point to spend" }
+    if l.points > 1 { points = "${l.points} skill points to spend" }
+    menu.set_label(sc.skills as *Menu, sc.skill_points, points)
+    closing = menu.activated(sc.shop as *Menu, sc.shop_close) || menu.activated(sc.skills as *Menu, sc.skill_close)
+    if closing || menu.activated(sc.journal as *Menu, sc.journal_close) {
+        _m = menu.pop(menus)
+    }
+}

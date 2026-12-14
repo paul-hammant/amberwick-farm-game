@@ -1,9 +1,14 @@
 // farm.rules: the game's rules as numbers, with no engine: what a crop
 // sells for, what the sack holds, how XP makes levels and skill points,
-// how fast a cut plant grows back. The original's (src/data.js, state.js).
-// tests/test_rules.ae holds them.
+// how fast a cut plant grows back, the shop, the skill tree, the journal's
+// goals and the milestones. The original's (src/data.js, state.js).
+// tests/test_rules.ae and tests/test_progress.ae hold them.
+
+import std.string
+import std.list
 
 extern pow(x: float, y: float) -> float
+extern calloc(count: int, size: int) -> ptr
 
 const WHEAT_PRICE = 1.50           // a grain of wheat
 const GOLDEN_MUL = 10.0            // a golden ear's grain, against a plain one
@@ -21,18 +26,218 @@ const SWING_SECONDS = 0.42
 const GATHER_RADIUS = 3.2          // metres round the aim and the feet
 const GATHER_RATE = 60.0           // grain a second into the sack
 
+// The crops, by number.
+const WHEAT = 0
+const BARLEY = 1
+const SUNFLOWER = 2
+const CORN = 3
+const PUMPKIN = 4
+const LAVENDER = 5
+const CROPS = 6
+
+// Goods that are not grain, by number: what the sack carries beside it.
+const EGG = 0
+const MILK = 1
+const HONEY = 2
+const SEED = 3
+const PERCH = 4
+const TROUT = 5
+const CARP = 6
+const KOI = 7
+const GOODS = 8
+
+// The shop, in the original's order (data.js SHOP): id | name | price |
+// kind | what must be owned first | what it says.
+const SHOP_TABLE = <<SHOP
+sack2|Bigger Sack|180|sack||Carry 600 grain instead of 200.
+blade1|Longer Blade|320|upgrade||Scythe reach 2.3 m to 3.0 m.
+cart|Farm Cart|750|sack|sack2|A cart you drag: carry 2,400 grain.
+swing1|Oiled Hinges|520|upgrade|blade1|Swing 0.42 s down to 0.32 s.
+fertilizer|Fertilizer|500|consumable||Twice the growth for one day.
+field:barley|North Barley|1200|field||Buy the barley field north of the yard.
+rod|Fishing Rod|1200|tool||Fish from the jetty. Koi pay $400.
+arc1|Wide Arc|900|upgrade|blade1|Swing half-angle 0.9 to 1.25 rad.
+bigtrailer|Bigger Trailer|1500|upgrade|tractor|Tractor trailer holds 12,000.
+widecutter|Wide Cutter|1800|upgrade|tractor|Tractor cutter strip 3 m to 5 m.
+tractor|Tractor|2800|machine||Red tractor with a 3 m cutter and trailer.
+engine|Tractor Engine|2200|upgrade|tractor|+40% tractor speed.
+field:sunflower|Sunflower Rise|2600|field||Sunflowers on the east rise. Seeds sell.
+hopper|Grain Hopper|2600|upgrade|tractor|Keeps everything, empties into the trailer.
+hives|Beehives|3000|prop||Three hives by the sunflowers. Honey $120.
+scarecrow|Scarecrow|4000|prop||Crows stay away from your fields.
+field:corn|Stream Corn|5000|field||Corn by the stream, with the bridge.
+header2|Wide Header|5000|upgrade|combine|Combine header 6 m to 9 m.
+field:pumpkin|Stone Pumpkins|7000|field||Pumpkins between the stone walls. Pick with E.
+combine|Combine Harvester|12000|machine|tractor|Cuts and collects in one pass. Tank 18,000.
+field:lavender|Ridge Lavender|12000|field||Lavender rows on the ridge, a view of it all.
+tank2|Bigger Tank|6000|upgrade|combine|Combine tank 18,000 to 30,000.
+goldenscythe|Golden Scythe|15000|upgrade|arc1|1.6x arc, 1.3x speed, a gold trail.
+bell|The Big Harvest Bell|25000|finale||Rings: every ripe field is cut at once.
+crown|Harvest Crown|100000|finale|bell|The farm is yours. Fireworks on the barn.
+SHOP
+
+// The skill tree (data.js SKILLS): id | name | branch | needs | what it does.
+const SKILL_TABLE = <<SKILLS
+g1|Light Fingers|gathering||+25% gather radius.
+g2|Deep Pockets|gathering|g1|+50% sack capacity.
+g3|Magnetic Grain|gathering|g2|Grain flies to you from 8 m.
+c1|Sharp Edge|cutting||+20% cut radius.
+c2|Rhythm|cutting|c1|Each swing 8% faster, stacks to 5.
+c3|Wide Sweep|cutting|c2|+40% arc angle.
+s1|Good Relations|selling||+10% prices.
+s2|Miller's Friend|selling|s1|Miller orders pay +25%.
+s3|Market Stall|selling|s2|+20% on animal goods.
+x1|Swift Harvest|combo|c1,g1|Every swing also gathers 25% of what it cuts.
+x2|Momentum|combo|c2,s1|Cut without stopping: up to +60% speed.
+x3|Long Reach|combo|g3,c3|Gather radius 12 m, cut radius +25%.
+x4|Golden Touch|combo|s3,c1|Golden ears at 1 in 220 instead of 1 in 400.
+SKILLS
+
+// The journal (data.js GOALS): id | title | stat | target | reward.
+const GOAL_TABLE = <<GOALS
+cut100|Cut 100 plants|cut|100|50
+cut1000|Cut 1,000 plants|cut|1000|200
+cut10000|Cut 10,000 plants|cut|10000|1500
+firstsale|Make your first sale|sales|1|25
+sell5000|Earn $5,000|earned|5000|400
+sell50000|Earn $50,000|earned|50000|4000
+eggs12|Sell 12 eggs|eggs|12|150
+milk5|Milk a cow 5 times|milk|5|300
+koi|Catch a golden koi|koi|1|500
+golden25|Find 25 golden ears|golden|25|800
+fields3|Own 3 fields|fields|3|600
+machine|Buy any machine|machine|1|500
+day8|Reach day 8|day|8|350
+bigharvest|Ring the Big Harvest bell|bigharvests|1|5000
+GOALS
+
+// Milestones (data.js MILESTONES): id | title | words | stat | target.
+const MILESTONE_TABLE = <<MILESTONES
+ms_firstsale|First Sale|The trailer is empty and your purse is not.|sales|1
+ms_1000|First $1,000|A thousand dollars in the jar.|earned|1000
+ms_field|Land of Your Own|The first new field is yours.|fields|2
+ms_machine|Machinery|Something with an engine on the farm.|machine|1
+ms_tank|First Full Tank|The combine tank is full to the brim.|fulltanks|1
+ms_golden10|Ten Golden Ears|Ten sparks of the good harvest.|golden|10
+ms_golden100|One Hundred Golden Ears|The field is glittering for you.|golden|100
+ms_allfields|Every Field|All six fields belong to Amberwick.|fields|6
+ms_bigharvest|The Big Harvest|One ring and the whole valley is cut.|bigharvests|1
+ms_crown|The Harvest Crown|Amberwick Farm is complete.|crown|1
+ms_day7|One Week|Seven days on the farm.|day|7
+ms_day30|One Month|Thirty days. The wheat never minds.|day|30
+MILESTONES
+
+// The six fields (data.js FIELDS): id | name | crop | x0 | z0 | x1 | z1 |
+// clumps | price | rows along x (1) or z (0).
+const FIELD_TABLE = <<FIELDS
+home|Home Wheat|0|34|8|88|56|7200|0|1
+barley|North Barley|1|-34|-92|26|-46|6200|1200|1
+sunflower|Sunflower Rise|2|96|-34|142|16|3600|2600|0
+corn|Stream Corn|3|44|74|96|120|4400|5000|1
+pumpkin|Stone Pumpkins|4|-100|6|-50|52|1600|7000|1
+lavender|Ridge Lavender|5|-124|-96|-62|-50|5400|12000|0
+FIELDS
+
+// A table of '|'-separated cells, one row a line.
+struct Table {
+    rows: ptr                      // list of the rows' cell arrays
+    count: int
+}
+
+table(text: string) -> *Table {
+    t = heap.new(Table)
+    t.rows = list.list_new()
+    t.count = 0
+    lines = string.split(text, "\n")
+    n = string.array_size(lines)
+    i = 0
+    while i < n {
+        line = string.array_get(lines, i)
+        if string.length(line) > 0 {
+            list.list_add_raw(t.rows, string.split(line, "|"))
+            t.count = t.count + 1
+        }
+        i = i + 1
+    }
+    return t
+}
+
+cell(t: *Table, row: int, col: int) -> string {
+    cells = list.list_get_raw(t.rows, row)
+    if col >= string.array_size(cells) { return "" }
+    return string.array_get(cells, col)
+}
+
+cell_int(t: *Table, row: int, col: int) -> int {
+    v, err = string.to_int(cell(t, row, col))
+    if err != "" { return 0 }
+    return v
+}
+
+find_row(t: *Table, id: string) -> int {
+    i = 0
+    while i < t.count {
+        if cell(t, i, 0) == id { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+// The tables, parsed once.
+var g_shop: ptr = null
+var g_skills: ptr = null
+var g_goals: ptr = null
+var g_milestones: ptr = null
+var g_fields: ptr = null
+
+shop_table() -> *Table {
+    if g_shop == null { g_shop = table(SHOP_TABLE) as ptr }
+    return g_shop as *Table
+}
+skill_table() -> *Table {
+    if g_skills == null { g_skills = table(SKILL_TABLE) as ptr }
+    return g_skills as *Table
+}
+goal_table() -> *Table {
+    if g_goals == null { g_goals = table(GOAL_TABLE) as ptr }
+    return g_goals as *Table
+}
+milestone_table() -> *Table {
+    if g_milestones == null { g_milestones = table(MILESTONE_TABLE) as ptr }
+    return g_milestones as *Table
+}
+field_table() -> *Table {
+    if g_fields == null { g_fields = table(FIELD_TABLE) as ptr }
+    return g_fields as *Table
+}
+
 struct Ledger {
     money: float
     xp: int
     level: int
     points: int                    // skill points to spend
-    grain: int                     // plain grain in the sack
+    grain: int                     // plain grain in the sack, every crop
     gold: int                      // golden grain in the sack
     cap: int
     earned: float                  // all money earned
     cut: int                       // plants cut
     golden_cut: int
     sales: int
+    units: ptr                     // int[12]: per crop, plain then golden
+    goods: ptr                     // int[GOODS]: eggs, milk, honey, seed, fish
+    owns: ptr                      // int[32], by shop row
+    skills: ptr                    // int[16], by skill row
+    fields: ptr                    // int[8], by field row: 1 owned
+    goals_done: ptr                // int[16]
+    milestones_done: ptr           // int[16]
+    eggs: int                      // eggs sold
+    milk: int                      // cows milked
+    koi: int
+    day: int
+    big_harvests: int
+    full_tanks: int
+    crown: int
+    grow_days: float               // fertilizer: days of double growth left
 }
 
 ledger() -> *Ledger {
@@ -48,8 +253,90 @@ ledger() -> *Ledger {
     l.cut = 0
     l.golden_cut = 0
     l.sales = 0
+    l.units = calloc(16, 4)
+    l.goods = calloc(16, 4)
+    l.owns = calloc(32, 4)
+    l.skills = calloc(16, 4)
+    l.fields = calloc(8, 4)
+    l.goals_done = calloc(16, 4)
+    l.milestones_done = calloc(16, 4)
+    l.eggs = 0
+    l.milk = 0
+    l.koi = 0
+    l.day = 1
+    l.big_harvests = 0
+    l.full_tanks = 0
+    l.crown = 0
+    l.grow_days = 0.0
+    (l.fields as int[])[0] = 1     // the home field is yours from the start
     return l
 }
+
+// ── Crops ──────────────────────────────────────────────────────────────
+
+crop_name(c: int) -> string {
+    match c {
+        0 -> { return "Wheat" }
+        1 -> { return "Barley" }
+        2 -> { return "Sunflower" }
+        3 -> { return "Corn" }
+        4 -> { return "Pumpkin" }
+        _ -> { return "Lavender" }
+    }
+}
+
+// What one clump of a crop sells for, before skills.
+crop_base(c: int) -> float {
+    match c {
+        0 -> { return 1.50 }
+        1 -> { return 1.10 }
+        2 -> { return 2.50 }
+        3 -> { return 1.60 }
+        4 -> { return 9.00 }
+        _ -> { return 3.20 }
+    }
+}
+
+// Seconds from stubble to ripe.
+crop_regrow(c: int) -> float {
+    match c {
+        0 -> { return 210.0 }
+        1 -> { return 230.0 }
+        2 -> { return 300.0 }
+        3 -> { return 320.0 }
+        4 -> { return 360.0 }
+        _ -> { return 260.0 }
+    }
+}
+
+good_name(g: int) -> string {
+    match g {
+        0 -> { return "Egg" }
+        1 -> { return "Milk" }
+        2 -> { return "Honey" }
+        3 -> { return "Sunflower Seed" }
+        4 -> { return "Perch" }
+        5 -> { return "Trout" }
+        6 -> { return "Carp" }
+        _ -> { return "Golden Koi" }
+    }
+}
+
+good_base(g: int) -> float {
+    match g {
+        0 -> { return 25.0 }
+        1 -> { return 90.0 }
+        2 -> { return 120.0 }
+        3 -> { return 6.0 }
+        4 -> { return 30.0 }
+        5 -> { return 60.0 }
+        6 -> { return 90.0 }
+        _ -> { return 400.0 }
+    }
+}
+
+// Seeds are a crop's good, not an animal's; everything else is.
+good_is_animal(g: int) -> bool { return g != SEED }
 
 // ── The sack ───────────────────────────────────────────────────────────
 
@@ -65,22 +352,77 @@ fill_share(l: *Ledger) -> float {
     return (held(l) as float) / (l.cap as float)
 }
 
-// Into the sack, as much as there is room for: what was taken.
-add_grain(l: *Ledger, n: int, golden: bool) -> int {
+// A crop's grain into the sack, as much as there is room for: what was taken.
+add_crop(l: *Ledger, crop: int, n: int, golden: bool) -> int {
     take = n
     if take > room(l) { take = room(l) }
     if take < 0 { take = 0 }
-    if golden { l.gold = l.gold + take } else { l.grain = l.grain + take }
+    u = l.units as int[]
+    if golden {
+        l.gold = l.gold + take
+        u[6 + crop] = u[6 + crop] + take
+    } else {
+        l.grain = l.grain + take
+        u[crop] = u[crop] + take
+    }
     return take
 }
 
+add_grain(l: *Ledger, n: int, golden: bool) -> int { return add_crop(l, WHEAT, n, golden) }
+
+// Goods ride in the sack beside the grain, by the piece.
+add_good(l: *Ledger, g: int, n: int) {
+    gs = l.goods as int[]
+    gs[g] = gs[g] + n
+}
+
+good_count(l: *Ledger, g: int) -> int { return (l.goods as int[])[g] }
+
+goods_held(l: *Ledger) -> int {
+    gs = l.goods as int[]
+    n = 0
+    i = 0
+    while i < GOODS {
+        n = n + gs[i]
+        i = i + 1
+    }
+    return n
+}
+
 // ── Prices and selling ─────────────────────────────────────────────────
+
+price_mul(l: *Ledger) -> float {
+    if has_skill(l, "s1") { return 1.1 }
+    return 1.0
+}
+
+crop_price(l: *Ledger, c: int) -> float { return crop_base(c) * price_mul(l) }
+
+good_price(l: *Ledger, g: int) -> float {
+    p = good_base(g)
+    if good_is_animal(g) && has_skill(l, "s3") { p = p * 1.2 }
+    return p
+}
 
 grain_price() -> float { return WHEAT_PRICE }
 golden_price() -> float { return WHEAT_PRICE * GOLDEN_MUL }
 
 sack_value(l: *Ledger) -> float {
-    return (l.grain as float) * grain_price() + (l.gold as float) * golden_price()
+    u = l.units as int[]
+    v = 0.0
+    c = 0
+    while c < CROPS {
+        p = crop_price(l, c)
+        v = v + (u[c] as float) * p + (u[6 + c] as float) * p * GOLDEN_MUL
+        c = c + 1
+    }
+    gs = l.goods as int[]
+    g = 0
+    while g < GOODS {
+        v = v + (gs[g] as float) * good_price(l, g)
+        g = g + 1
+    }
+    return v
 }
 
 // XP needed to go from `level` to the next: about a level a $1,000 early on.
@@ -113,9 +455,16 @@ earn(l: *Ledger, amount: float) -> int {
 // The whole sack poured into the trailer: what it paid.
 sell_sack(l: *Ledger) -> float {
     paid = sack_value(l)
-    if held(l) == 0 { return 0.0 }
+    if held(l) == 0 && goods_held(l) == 0 { return 0.0 }
+    l.eggs = l.eggs + good_count(l, EGG)
     l.grain = 0
     l.gold = 0
+    i = 0
+    while i < 16 {
+        (l.units as int[])[i] = 0
+        (l.goods as int[])[i] = 0
+        i = i + 1
+    }
     l.sales = l.sales + 1
     _ups = earn(l, paid)
     return paid
@@ -130,13 +479,333 @@ spend(l: *Ledger, amount: float) -> bool {
 // ── Growing back ───────────────────────────────────────────────────────
 
 // A cut plant's growth after `seconds` more of growing, from `growth` (0
-// a shoot to 1 grown), in rain or not.
+// a shoot to 1 grown), in rain or not: wheat's pace.
 regrow(growth: float, seconds: float, raining: bool) -> float {
-    pace = 1.0
-    if raining { pace = RAIN_GROWTH }
-    g = growth + seconds * pace / REGROW_WHEAT
+    return regrow_crop(WHEAT, growth, seconds, raining, 1.0)
+}
+
+// Any crop's, with a multiplier (fertilizer).
+regrow_crop(crop: int, growth: float, seconds: float, raining: bool, mul: float) -> float {
+    pace = mul
+    if raining { pace = pace * RAIN_GROWTH }
+    g = growth + seconds * pace / crop_regrow(crop)
     if g > 1.0 { return 1.0 }
     return g
+}
+
+grow_mul(l: *Ledger) -> float {
+    if l.grow_days > 0.0 { return 2.0 }
+    return 1.0
+}
+
+// ── The shop ───────────────────────────────────────────────────────────
+
+shop_count() -> int { return shop_table().count }
+shop_row(id: string) -> int { return find_row(shop_table(), id) }
+shop_id(i: int) -> string { return cell(shop_table(), i, 0) }
+shop_name(i: int) -> string { return cell(shop_table(), i, 1) }
+shop_price(i: int) -> float { return cell_int(shop_table(), i, 2) as float }
+shop_kind(i: int) -> string { return cell(shop_table(), i, 3) }
+shop_needs(i: int) -> string { return cell(shop_table(), i, 4) }
+shop_words(i: int) -> string { return cell(shop_table(), i, 5) }
+
+owns(l: *Ledger, id: string) -> bool {
+    i = shop_row(id)
+    if i < 0 { return false }
+    return (l.owns as int[])[i] != 0
+}
+
+owns_row(l: *Ledger, i: int) -> bool { return (l.owns as int[])[i] != 0 }
+
+// Why row `i` cannot be bought now, or "" when it can.
+why_not(l: *Ledger, i: int) -> string {
+    kind = shop_kind(i)
+    if kind != "consumable" && owns_row(l, i) { return "Owned" }
+    needs = shop_needs(i)
+    if needs != "" && !owns(l, needs) { return "Needs the ${shop_name(shop_row(needs))}" }
+    price = shop_price(i)
+    if l.money < price { return "$${dollars(price - l.money)} more" }
+    return ""
+}
+
+// Bought: paid for and applied. "" or why not.
+buy(l: *Ledger, i: int) -> string {
+    why = why_not(l, i)
+    if why != "" { return why }
+    _ok = spend(l, shop_price(i))
+    give(l, i)
+    return ""
+}
+
+// What owning row `i` does to the ledger; the machines, props and fields
+// are read from `owns` and `fields` by the parts of the game they belong to.
+give(l: *Ledger, i: int) {
+    id = shop_id(i)
+    if shop_kind(i) == "consumable" {
+        l.grow_days = l.grow_days + 1.0
+        return
+    }
+    (l.owns as int[])[i] = 1
+    if string.starts_with(id, "field:") == 1 {
+        f = find_row(field_table(), string.substring(id, 6, string.length(id)))
+        if f >= 0 { (l.fields as int[])[f] = 1 }
+    }
+    if id == "crown" { l.crown = 1 }
+    refresh(l)
+}
+
+// The sack's capacity from what is owned and learnt.
+refresh(l: *Ledger) {
+    base = SACK_START
+    if owns(l, "sack2") { base = 600 }
+    if owns(l, "cart") { base = 2400 }
+    cap = base as float
+    if has_skill(l, "g2") { cap = cap * 1.5 }
+    l.cap = (cap + 0.5) as int
+}
+
+// ── What the tools do ──────────────────────────────────────────────────
+
+blade_reach(l: *Ledger) -> float {
+    r = BLADE_REACH
+    if owns(l, "blade1") { r = 3.0 }
+    if has_skill(l, "c1") { r = r * 1.2 }
+    if has_skill(l, "x3") { r = r * 1.25 }
+    return r
+}
+
+arc_half(l: *Ledger) -> float {
+    a = ARC_HALF
+    if owns(l, "arc1") { a = 1.25 }
+    if has_skill(l, "c3") { a = a * 1.4 }
+    if owns(l, "goldenscythe") { a = a * 1.6 }
+    if a > 2.6 { a = 2.6 }
+    return a
+}
+
+// A swing's seconds, `stacks` swings into a run of cutting (Rhythm,
+// Momentum: `run` seconds of cutting without a stop).
+swing_seconds(l: *Ledger, stacks: int, run: float) -> float {
+    s = SWING_SECONDS
+    if owns(l, "swing1") { s = 0.32 }
+    if owns(l, "goldenscythe") { s = s / 1.3 }
+    if has_skill(l, "c2") {
+        n = stacks
+        if n > 5 { n = 5 }
+        s = s / (1.0 + 0.08 * (n as float))
+    }
+    if has_skill(l, "x2") {
+        m = run / 10.0
+        if m > 1.0 { m = 1.0 }
+        s = s / (1.0 + 0.6 * m)
+    }
+    return s
+}
+
+gather_radius(l: *Ledger) -> float {
+    if has_skill(l, "x3") { return 12.0 }
+    if has_skill(l, "g1") { return GATHER_RADIUS * 1.25 }
+    return GATHER_RADIUS
+}
+
+// Grain within this flies to you on its own (Magnetic Grain); 0 for none.
+magnet_radius(l: *Ledger) -> float {
+    if has_skill(l, "g3") { return 8.0 }
+    return 0.0
+}
+
+// The share of a swing's cut that goes straight into the sack (Swift Harvest).
+swing_gathers(l: *Ledger) -> float {
+    if has_skill(l, "x1") { return 0.25 }
+    return 0.0
+}
+
+golden_odds(l: *Ledger) -> int {
+    if has_skill(l, "x4") { return 220 }
+    return GOLDEN_ODDS
+}
+
+order_mul(l: *Ledger) -> float {
+    if has_skill(l, "s2") { return 1.25 }
+    return 1.0
+}
+
+// ── The skill tree ─────────────────────────────────────────────────────
+
+skill_count() -> int { return skill_table().count }
+skill_row(id: string) -> int { return find_row(skill_table(), id) }
+skill_id(i: int) -> string { return cell(skill_table(), i, 0) }
+skill_name(i: int) -> string { return cell(skill_table(), i, 1) }
+skill_branch(i: int) -> string { return cell(skill_table(), i, 2) }
+skill_needs(i: int) -> string { return cell(skill_table(), i, 3) }
+skill_words(i: int) -> string { return cell(skill_table(), i, 4) }
+
+has_skill(l: *Ledger, id: string) -> bool {
+    i = skill_row(id)
+    if i < 0 { return false }
+    return (l.skills as int[])[i] != 0
+}
+
+knows_row(l: *Ledger, i: int) -> bool { return (l.skills as int[])[i] != 0 }
+
+// Why skill row `i` cannot be learnt now, or "" when it can.
+why_not_skill(l: *Ledger, i: int) -> string {
+    if knows_row(l, i) { return "Learnt" }
+    needs = skill_needs(i)
+    if needs != "" {
+        parts = string.split(needs, ",")
+        n = string.array_size(parts)
+        k = 0
+        missing = ""
+        while k < n {
+            need = string.array_get(parts, k)
+            if !has_skill(l, need) && missing == "" { missing = skill_name(skill_row(need)) }
+            k = k + 1
+        }
+        if missing != "" { return "Needs ${missing}" }
+    }
+    if l.points < 1 { return "No skill points" }
+    return ""
+}
+
+learn(l: *Ledger, i: int) -> string {
+    why = why_not_skill(l, i)
+    if why != "" { return why }
+    l.points = l.points - 1
+    (l.skills as int[])[i] = 1
+    refresh(l)
+    return ""
+}
+
+// ── Fields ─────────────────────────────────────────────────────────────
+
+field_count() -> int { return field_table().count }
+field_id(i: int) -> string { return cell(field_table(), i, 0) }
+field_name(i: int) -> string { return cell(field_table(), i, 1) }
+field_crop(i: int) -> int { return cell_int(field_table(), i, 2) }
+field_rect(i: int, k: int) -> float { return cell_int(field_table(), i, 3 + k) as float }
+field_clumps(i: int) -> int { return cell_int(field_table(), i, 7) }
+field_price(i: int) -> float { return cell_int(field_table(), i, 8) as float }
+field_rows_x(i: int) -> bool { return cell_int(field_table(), i, 9) == 1 }
+field_owned(l: *Ledger, i: int) -> bool { return (l.fields as int[])[i] != 0 }
+
+fields_owned(l: *Ledger) -> int {
+    n = 0
+    i = 0
+    while i < field_count() {
+        if field_owned(l, i) { n = n + 1 }
+        i = i + 1
+    }
+    return n
+}
+
+machines_owned(l: *Ledger) -> int {
+    n = 0
+    if owns(l, "tractor") { n = n + 1 }
+    if owns(l, "combine") { n = n + 1 }
+    return n
+}
+
+// ── The journal and the milestones ─────────────────────────────────────
+
+stat(l: *Ledger, name: string) -> float {
+    match name {
+        "cut" -> { return l.cut as float }
+        "sales" -> { return l.sales as float }
+        "earned" -> { return l.earned }
+        "eggs" -> { return l.eggs as float }
+        "milk" -> { return l.milk as float }
+        "koi" -> { return l.koi as float }
+        "golden" -> { return l.golden_cut as float }
+        "fields" -> { return fields_owned(l) as float }
+        "machine" -> { return machines_owned(l) as float }
+        "day" -> { return l.day as float }
+        "bigharvests" -> { return l.big_harvests as float }
+        "fulltanks" -> { return l.full_tanks as float }
+        "crown" -> { return l.crown as float }
+        _ -> { return 0.0 }
+    }
+}
+
+goal_count() -> int { return goal_table().count }
+goal_title(i: int) -> string { return cell(goal_table(), i, 1) }
+goal_target(i: int) -> float { return cell_int(goal_table(), i, 3) as float }
+goal_reward(i: int) -> float { return cell_int(goal_table(), i, 4) as float }
+goal_done(l: *Ledger, i: int) -> bool { return (l.goals_done as int[])[i] != 0 }
+
+// How far along: 0 to 1.
+goal_progress(l: *Ledger, i: int) -> float {
+    p = stat(l, cell(goal_table(), i, 2)) / goal_target(i)
+    if p > 1.0 { return 1.0 }
+    return p
+}
+
+// The first goal newly reached, paid; -1 for none. Call until -1.
+check_goals(l: *Ledger) -> int {
+    i = 0
+    while i < goal_count() {
+        if !goal_done(l, i) && goal_progress(l, i) >= 1.0 {
+            (l.goals_done as int[])[i] = 1
+            _ups = earn(l, goal_reward(i))
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+milestone_count() -> int { return milestone_table().count }
+milestone_title(i: int) -> string { return cell(milestone_table(), i, 1) }
+milestone_words(i: int) -> string { return cell(milestone_table(), i, 2) }
+
+// The first milestone newly reached; -1 for none. No money, a banner.
+check_milestones(l: *Ledger) -> int {
+    t = milestone_table()
+    i = 0
+    while i < t.count {
+        done = l.milestones_done as int[]
+        if done[i] == 0 && stat(l, cell(t, i, 3)) >= (cell_int(t, i, 4) as float) {
+            done[i] = 1
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+// ── The next goal ──────────────────────────────────────────────────────
+
+// The cheapest thing in the shop not owned yet whose needs are met: the
+// HUD's chip. -1 when everything is owned.
+next_goal(l: *Ledger) -> int {
+    best = 0 - 1
+    i = 0
+    while i < shop_count() {
+        if shop_kind(i) != "consumable" && !owns_row(l, i) {
+            needs = shop_needs(i)
+            if needs == "" || owns(l, needs) {
+                if best < 0 || shop_price(i) < shop_price(best) { best = i }
+            }
+        }
+        i = i + 1
+    }
+    return best
+}
+
+// Everything owned and learnt, and money: the debug start (AMBERWICK_ALL).
+unlock_all(l: *Ledger) {
+    i = 0
+    while i < shop_count() {
+        if shop_kind(i) != "consumable" && shop_id(i) != "crown" { give(l, i) }
+        i = i + 1
+    }
+    k = 0
+    while k < skill_count() {
+        (l.skills as int[])[k] = 1
+        k = k + 1
+    }
+    l.money = 1000000.0
+    refresh(l)
 }
 
 // A whole number of dollars, with thousands set apart: 12,345.

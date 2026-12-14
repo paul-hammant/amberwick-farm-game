@@ -37,3 +37,17 @@ With the home field hooked, OpenGL runs at 57 fps (cpu_ms 19.7, shadows
 12.7 ms on the GPU) where Vulkan is at its 120 fps cap. Not chased yet; the
 hooks' uniforms are set by name for each draw (lit-hooks.md, "How the engine
 draws them"), which is the first suspect.
+
+## 4. OpenGL: six hooked fields run at 25 fps
+
+With all six fields (28,400 clumps, each field one instanced model with the
+crop hooks and four instance LODs), Vulkan holds 106-120 fps and OpenGL 25
+fps (gpu_shadow 25 ms, gpu_scene 30 ms, cpu 46 ms). Hooks off: 39 fps.
+A shadow mesh of the cheap shape, a bounded shadow distance and nearer LOD
+distances barely move it, so it is the hooked vertex shader itself on
+OpenGL-on-Metal (its pusher loop over a `vec4[32]` uniform array is the
+suspect), plus 6 ms a frame of particle work on the CPU that Vulkan does on
+the GPU. Workaround: none yet; Vulkan is the default.
+
+To see it: `AE3D_API=opengl AE3D_PERF=1 ./build/amberwick` against
+`AMBERWICK_CROP_HOOKS=0`.

@@ -5,11 +5,14 @@
 //
 // Click to take the mouse, W/A/S/D to walk, Shift to run, Space to jump,
 // the left button swings the scythe, the right held gathers, E uses what
-// the prompt names (sell at the trailer). Escape lets the mouse go.
+// the prompt names (sell at the trailer, the shop at the stall, buy a field
+// at its FOR SALE sign, pick a pumpkin), Tab the skill tree, J the journal.
+// Escape lets the mouse go.
 //
 // Debug start (farm.debug): AMBERWICK_ALL, _POS, _LOOK, _HOUR, _WEATHER,
-// _FLY (the engine's fly camera), _DEMO (the farmer cuts and gathers on
-// its own), _SKIP.
+// _FLY (the engine's fly camera), _DEMO (1 the farmer cuts and gathers on
+// its own, 2 sells a full sack, 3 opens the shop, 4 the skill tree, 5 the
+// journal, 6 buys the field whose sign is in front), _SKIP.
 
 import std.list
 import ae3d.core
@@ -33,6 +36,8 @@ import farm.scythe
 import farm.harvest
 import farm.sound
 import farm.gamehud
+import farm.screens
+import farm.fieldsigns
 
 struct Farm {
     palette: ptr        // *Palette
@@ -48,6 +53,16 @@ struct Farm {
     hud: ptr            // *GameHud
     usables: ptr        // *Usables
     sell: ptr           // *Action: sell at the trailer
+    shop: ptr           // *Action: the shop at the stall
+    screens: ptr        // *Screens
+    signs: ptr          // *FieldSigns
+    stacks: int         // swings in a row (Rhythm)
+    cutting_run: float  // seconds of cutting without a stop (Momentum)
+    since_swing: float
+    locked_wait: float  // seconds before a locked field is mentioned again
+    field_clock: float
+    field_share: float
+    field_at: int       // the field stood in, or -1
     hour: float
     time: float
     demo: int
@@ -107,17 +122,27 @@ start(state: ptr, go: *GameObject) {
     f.land = land.land(e) as ptr
     if !debug.skipped("yard") { f.yard = yard.yard(e) as ptr }
     if !debug.skipped("lanes") { lanes.lanes(e) }
+    f.ledger = rules.ledger() as ptr
+    l = f.ledger as *Ledger
+    if debug.all_unlocked() { rules.unlock_all(l) }
+    if f.demo == 2 {
+        _g = rules.add_grain(l, 188, false)
+        _o = rules.add_grain(l, 2, true)
+    }
+    if f.demo == 6 { l.money = 1500.0 }
     f.fields = list.new()
     if !debug.skipped("crops") {
-        f.home = crops.wheat_field(e, 34.0, 8.0, 88.0, 56.0, 7200, "Home Wheat") as ptr
-        list.add_raw(f.fields, f.home)
+        i = 0
+        while i < rules.field_count() {
+            if i == 0 || !debug.skipped("fields") {
+                fld = crops.field(e, i, rules.golden_odds(l))
+                list.add_raw(f.fields, fld as ptr)
+                if i == 0 { f.home = fld as ptr }
+            }
+            i = i + 1
+        }
     }
-    f.ledger = rules.ledger() as ptr
-    if debug.all_unlocked() { (f.ledger as *Ledger).money = 1000000.0 }
-    if f.demo == 2 {
-        _g = rules.add_grain(f.ledger as *Ledger, 188, false)
-        _o = rules.add_grain(f.ledger as *Ledger, 2, true)
-    }
+    f.field_at = 0 - 1
 
     p = day_palette()
     skypalette.palette_apply(p, e, f.hour)
@@ -150,12 +175,114 @@ start(state: ptr, go: *GameObject) {
         action_reach(5.5)
         action_angle(1.2)
     } as ptr
+    // the stall: the farm shop
+    stall = engine.object(e, "Stall", null)
+    behaviour_place(stall, core.vec3(21.0, 0.0, 9.0))
+    f.shop = usable.action(u, stall, "E", "Farm shop") {
+        action_at(core.vec3(0.0, 1.2, 0.0))
+        action_reach(5.0)
+        action_angle(1.2)
+    } as ptr
     f.usables = u as ptr
+    f.signs = fieldsigns.field_signs(e, u, l) as ptr
+    f.screens = screens.screens(e, l) as ptr
 
     keys = engine.engine_input(e)
     input.bind_mouse(keys, "swing", platform.MOUSE_LEFT)
     input.bind_mouse(keys, "gather", platform.MOUSE_RIGHT)
     input.bind_key(keys, "use", platform.KEY_E)
+    input.bind_key(keys, "skills", platform.KEY_TAB)
+    input.bind_key(keys, "journal", platform.KEY_J)
+}
+
+// Row `row` of the shop bought (at the stall or at a sign): said, heard,
+// and what it opens opened.
+bought(f: *Farm, row: int) {
+    s = f.sounds as *Sounds
+    sound.chime(s, 1.2)
+    id = rules.shop_id(row)
+    gamehud.say(f.hud as *GameHud, "Bought: ${rules.shop_name(row)}")
+    if rules.shop_kind(row) == "field" {
+        i = 0
+        while i < rules.field_count() {
+            if "field:${rules.field_id(i)}" == id {
+                fs = f.signs as *FieldSigns
+                harvest.sparkle(f.harvest as *Harvest, fieldsigns.sign_at(fs, i), 400)
+                fieldsigns.take_down(fs, i)
+                gamehud.say(f.hud as *GameHud, "${rules.field_name(i)} is yours!")
+            }
+            i = i + 1
+        }
+    }
+}
+
+// Goals reached, milestones passed, levels made since the last look.
+progress(f: *Farm, level_was: int) {
+    l = f.ledger as *Ledger
+    s = f.sounds as *Sounds
+    g = rules.check_goals(l)
+    while g >= 0 {
+        sound.chime(s, 1.35)
+        gamehud.say(f.hud as *GameHud, "Journal: ${rules.goal_title(g)}  +$${rules.dollars(rules.goal_reward(g))}")
+        g = rules.check_goals(l)
+    }
+    m = rules.check_milestones(l)
+    if m >= 0 {
+        sound.chime(s, 0.8)
+        gamehud.banner(f.hud as *GameHud, rules.milestone_title(m), rules.milestone_words(m))
+    }
+    if l.level > level_was {
+        sound.chime(s, 1.0)
+        gamehud.say(f.hud as *GameHud, "Level ${l.level}! A skill point to spend (Tab)")
+    }
+}
+
+// The next goal's chip: the cheapest useful thing and what it still costs.
+next_goal(f: *Farm) {
+    l = f.ledger as *Ledger
+    g = f.hud as *GameHud
+    row = rules.next_goal(l)
+    if row < 0 {
+        gamehud.next_goal(g, "", false)
+        return
+    }
+    short = rules.shop_price(row) - l.money
+    if short > 0.0 {
+        gamehud.next_goal(g, "${rules.shop_name(row)} - $${rules.dollars(short)} more", false)
+    } else {
+        gamehud.next_goal(g, "${rules.shop_name(row)} - ready at the shop", true)
+    }
+}
+
+// The field stood in, and how much of it stands ripe: its chip.
+field_chip(f: *Farm, at: Vec3, delta: float) {
+    l = f.ledger as *Ledger
+    f.field_clock = f.field_clock - delta
+    inside = 0 - 1
+    n = list.size(f.fields)
+    j = 0
+    while j < n {
+        fld = list.get_raw(f.fields, j) as *Field
+        if crops.inside(fld, at.x, at.z, 0.0) { inside = j }
+        j = j + 1
+    }
+    if inside < 0 {
+        f.field_at = inside
+        gamehud.field(f.hud as *GameHud, "")
+        return
+    }
+    fld = list.get_raw(f.fields, inside) as *Field
+    if inside != f.field_at || f.field_clock <= 0.0 {
+        f.field_share = crops.standing_share(fld)
+        f.field_clock = 1.0
+        f.field_at = inside
+    }
+    pct = (f.field_share * 100.0 + 0.5) as int
+    if rules.field_owned(l, fld.index) {
+        gamehud.field(f.hud as *GameHud, "${fld.name}  ${pct}% standing")
+    } else {
+        gamehud.field(f.hud as *GameHud, "${fld.name}  for sale  $${rules.dollars(rules.field_price(fld.index))}")
+    }
 }
 
 behaviour_place(o: *GameObject, at: Vec3) {
@@ -165,7 +292,6 @@ behaviour_place(o: *GameObject, at: Vec3) {
 // The sack poured into the trailer: paid, the coins counted up, the pour heard.
 sell(f: *Farm) {
     l = f.ledger as *Ledger
-    level_was = l.level
     worth = rules.sack_value(l)
     if worth <= 0.0 { return }
     paid = rules.sell_sack(l)
@@ -175,10 +301,6 @@ sell(f: *Farm) {
     if f.coins_left > 24 { f.coins_left = 24 }
     f.coin_wait = 0.25
     gamehud.say(f.hud as *GameHud, "Sold for $${rules.dollars(paid)}")
-    if l.level > level_was {
-        sound.chime(s, 1.0)
-        gamehud.say(f.hud as *GameHud, "Level ${l.level}! A skill point to spend (Tab)")
-    }
 }
 
 update(state: ptr, go: *GameObject, delta: float) {
@@ -192,7 +314,21 @@ update(state: ptr, go: *GameObject, delta: float) {
     h = f.harvest as *Harvest
     s = f.sounds as *Sounds
     keys = engine.engine_input(e)
-    harvest.grow(h, f.fields, delta, false)
+    level_was = l.level
+    sc = f.screens as *Screens
+    screens.update(sc, e)
+    if sc.bought >= 0 { bought(f, sc.bought) }
+    if sc.learnt >= 0 {
+        sound.chime(s, 1.5)
+        gamehud.say(f.hud as *GameHud, "Learnt: ${rules.skill_name(sc.learnt)}")
+    }
+    if sc.refused != "" {
+        sound.chime(s, 0.5)
+        gamehud.say(f.hud as *GameHud, sc.refused)
+    }
+    menu_open = screens.is_open(e)
+    if l.grow_days > 0.0 { l.grow_days = l.grow_days - delta / 1020.0 }
+    harvest.grow(h, f.fields, delta, false, rules.grow_mul(l), rules.golden_odds(l))
     sound.wind(s, 0.35 + 0.25 * core.sin_of(f.time * 0.13))
 
     prompt_key = ""
@@ -201,27 +337,48 @@ update(state: ptr, go: *GameObject, delta: float) {
     hold = 0.0
     if f.player != null {
         p = f.player as *Player
-        sc = f.scythe as *Scythe
-        if !p.locked && !p.scripted && input.pressed(keys, "swing") {
+        sy = f.scythe as *Scythe
+        if menu_open {
+            if p.locked { player.lock(p, e, false) }
+        } else if !p.locked && !p.scripted && input.pressed(keys, "swing") {
             player.lock(p, e, true)
         } else {
             want_swing = p.locked && input.held(keys, "swing")
             if f.demo == 1 { want_swing = f.time > 1.0 && f.time < 3.4 }
-            if want_swing && scythe.swing(sc, rules.SWING_SECONDS) { sound.swoosh(s) }
+            if want_swing && scythe.swing(sy, rules.swing_seconds(l, f.stacks, f.cutting_run)) { sound.swoosh(s) }
         }
+        if input.pressed(keys, "skills") || (f.demo == 4 && f.time > 1.0) { screens.open_skills(sc, e) }
+        if input.pressed(keys, "journal") || (f.demo == 5 && f.time > 1.0) { screens.open_journal(sc, e) }
+        if f.demo == 3 && f.time > 1.0 { screens.open_shop(sc, e) }
         player.step(p, e, delta)
-        if scythe.step(sc, delta) && f.home != null {
+        f.since_swing = f.since_swing + delta
+        f.locked_wait = f.locked_wait - delta
+        if scythe.step(sy, delta) {
             ahead = player.forward(p)
-            n = harvest.swing(h, f.home as *Field, 0, player.feet(p), ahead, rules.BLADE_REACH, rules.ARC_HALF, l)
+            n = harvest.swing(h, f.fields, player.feet(p), ahead, rules.blade_reach(l), rules.arc_half(l), l)
+            if n > 0 {
+                if f.since_swing < 1.2 {
+                    f.stacks = f.stacks + 1
+                    f.cutting_run = f.cutting_run + f.since_swing
+                } else {
+                    f.stacks = 0
+                    f.cutting_run = 0.0
+                }
+                f.since_swing = 0.0
+            }
             sound.crunch(s, n)
             gamehud.swing_count(f.hud as *GameHud, n)
             if h.last_golden > 0 {
                 sound.chime(s, 1.5)
                 gamehud.say(f.hud as *GameHud, "A golden ear!")
             }
+            if h.locked >= 0 && f.locked_wait <= 0.0 {
+                gamehud.say(f.hud as *GameHud, "${rules.field_name(h.locked)} is for sale: $${rules.dollars(rules.field_price(h.locked))} at its sign")
+                f.locked_wait = 4.0
+            }
         }
         // gathering: the grain near the aim and the feet, into the sack
-        gathering = input.held(keys, "gather")
+        gathering = input.held(keys, "gather") && !menu_open
         if f.demo == 1 { gathering = f.time > 3.0 }
         if gathering {
             f.gather_acc = f.gather_acc + delta * rules.GATHER_RATE
@@ -229,7 +386,9 @@ update(state: ptr, go: *GameObject, delta: float) {
             f.gather_acc = f.gather_acc - (most as float)
             feet = player.feet(p)
             sack_at = core.v3_add(feet, core.vec3(0.0, 1.0, 0.0))
-            took = harvest.gather(h, player.aim(p, 4.0), feet, rules.GATHER_RADIUS, most, sack_at, l)
+            radius = rules.gather_radius(l)
+            if rules.magnet_radius(l) > radius { radius = rules.magnet_radius(l) }
+            took = harvest.gather(h, player.aim(p, 4.0), feet, radius, most, sack_at, l)
             f.pop_wait = f.pop_wait - delta
             if took > 0 && f.pop_wait <= 0.0 {
                 sound.pop(s, rules.fill_share(l))
@@ -244,23 +403,57 @@ update(state: ptr, go: *GameObject, delta: float) {
             prompt_key = "RMB"
             prompt_label = "Hold to gather the grain"
         }
+        // a pumpkin in reach to pick
+        pick = harvest.pick_target(h, f.fields, p.eye, p.look)
+        if pick >= 0 {
+            prompt_key = "E"
+            prompt_label = "Pick the pumpkin"
+            prompt_price = "+$${rules.dollars(rules.crop_price(l, rules.PUMPKIN))}"
+            if input.pressed(keys, "use") {
+                if harvest.pick(h, f.fields, pick, l) {
+                    sound.pop(s, rules.fill_share(l))
+                } else if rules.full(l) {
+                    gamehud.say(f.hud as *GameHud, "The sack is full - sell it at the trailer")
+                } else {
+                    gamehud.say(f.hud as *GameHud, "Stone Pumpkins is for sale: $${rules.dollars(rules.field_price(4))} at its sign")
+                }
+            }
+        }
         // what is in reach to use
         u = f.usables as *Usables
         a = usable.focus(u, p.eye, p.look)
-        if a != null {
+        if a != null && pick < 0 {
             prompt_key = "E"
             prompt_label = usable.action_label(a)
             worth = rules.sack_value(l)
+            sign = fieldsigns.field_of(f.signs as *FieldSigns, a)
             if a == (f.sell as *usable.Action) {
                 if worth > 0.0 { prompt_price = "+$${rules.dollars(worth)}" } else { prompt_label = "The sack is empty" }
             }
-            using = input.held(keys, "use")
+            if sign >= 0 { prompt_price = "$${rules.dollars(rules.field_price(sign))}" }
+            using = input.held(keys, "use") && !menu_open
             // AMBERWICK_DEMO=2: a full sack, sold at a second and a half
             if f.demo == 2 { using = f.time > 1.5 && f.time < 1.7 }
-            if usable.hold(u, a, using, delta) && a == (f.sell as *usable.Action) { sell(f) }
+            // AMBERWICK_DEMO=6: $1,500 in the purse, a field bought at its sign
+            if f.demo == 6 { using = f.time > 1.0 && f.time < 2.0 }
+            if usable.hold(u, a, using, delta) {
+                if a == (f.sell as *usable.Action) { sell(f) }
+                if a == (f.shop as *usable.Action) { screens.open_shop(sc, e) }
+                if sign >= 0 {
+                    row = rules.shop_row("field:${rules.field_id(sign)}")
+                    why = rules.buy(l, row)
+                    if why == "" { bought(f, row) } else { gamehud.say(f.hud as *GameHud, why) }
+                }
+            }
             hold = usable.hold_progress(u)
         }
+        field_chip(f, player.feet(p), delta)
+        fieldsigns.draw(f.signs as *FieldSigns, e, p.eye)
+    } else {
+        fieldsigns.draw(f.signs as *FieldSigns, e, engine.engine_camera(e).position)
     }
+    progress(f, level_was)
+    next_goal(f)
     // the coins of a sale, counted out
     if f.coins_left > 0 {
         f.coin_wait = f.coin_wait - delta
@@ -270,6 +463,7 @@ update(state: ptr, go: *GameObject, delta: float) {
             f.coin_wait = 0.06
         }
     }
+    if menu_open { prompt_label = "" }
     gamehud.draw(f.hud as *GameHud, e, l, prompt_key, prompt_label, prompt_price, hold, false, delta)
 }
 
@@ -289,6 +483,7 @@ main() {
     engine.engine_set_clouds(e, 0.35, 1.0)
     engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.35)
     engine.engine_set_exposure(e, core.env_float("AMBERWICK_EXPOSURE", 0.6))
+    engine.engine_set_shadow_distance(e, core.env_float("AMBERWICK_SHADOW_DISTANCE", 160.0))
     engine.engine_set_camera_input(e, false)
     game = engine.object(e, "Farm", null)
     engine.script(game, "farm", null, start, update)

@@ -1,0 +1,166 @@
+// farm.fieldsigns: a FOR SALE sign at each field not yet owned, on the
+// side nearest the yard. The sign's words are text in the world (ae3d.hud's
+// world_text_fixed), drawn on the board each frame. Walk up and hold E to
+// buy the field (ae3d.usable); bought, the sign goes and the field is
+// yours to cut.
+
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.hud
+import ae3d.behaviour
+import ae3d.usable
+import ae3d.usable (Usables)
+import farm.vox
+import farm.vox (VoxModel)
+import farm.land
+import farm.rules
+import farm.rules (Ledger)
+
+extern calloc(count: int, size: int) -> ptr
+extern sqrt(x: float) -> float
+
+const POST = 0x6b4a2c
+const BOARD = 0xf2ead6
+const RIM = 0xb8382c
+
+struct FieldSigns {
+    count: int
+    models: ptr                // list of *VoxModel, by field row (null for none)
+    actions: ptr               // list of *Action, by field row
+    place: ptr                 // float[8 * 4]: x, z, normal x, normal z
+    up: ptr                    // int[8]: 1 standing
+}
+
+// Where field `i`'s sign stands: the point of its edge nearest the yard,
+// a step out, and which way it faces.
+spot(i: int) -> (float, float, float, float) {
+    x0 = rules.field_rect(i, 0)
+    z0 = rules.field_rect(i, 1)
+    x1 = rules.field_rect(i, 2)
+    z1 = rules.field_rect(i, 3)
+    cx = 0.0
+    cz = 0.0
+    if cx < x0 { cx = x0 }
+    if cx > x1 { cx = x1 }
+    if cz < z0 { cz = z0 }
+    if cz > z1 { cz = z1 }
+    // the edge it is on: the one nearest the yard
+    nx = 0.0
+    nz = 0.0
+    if cx == x0 { nx = 0.0 - 1.0 }
+    if cx == x1 { nx = 1.0 }
+    if cz == z0 { nz = 0.0 - 1.0 }
+    if cz == z1 { nz = 1.0 }
+    if nx != 0.0 && nz != 0.0 {
+        // a corner: face along the longer way to the yard
+        if (cx * cx) > (cz * cz) { nz = 0.0 } else { nx = 0.0 }
+    }
+    // along the edge a little, off the fence's gate, and out from it
+    return cx + nx * 2.2 + nz * 3.0, cz + nz * 2.2 + nx * 3.0, nx, nz
+}
+
+field_signs(e: *Engine, u: *Usables, l: *Ledger) -> *FieldSigns {
+    fs = heap.new(FieldSigns)
+    fs.count = rules.field_count()
+    fs.models = list.list_new()
+    fs.actions = list.list_new()
+    fs.place = calloc(8 * 4, 8)
+    fs.up = calloc(8, 4)
+    place = fs.place as float[]
+    i = 0
+    while i < fs.count {
+        if rules.field_owned(l, i) {
+            list.list_add_raw(fs.models, null)
+            list.list_add_raw(fs.actions, null)
+        } else {
+            x, z, nx, nz = spot(i)
+            place[i * 4] = x
+            place[i * 4 + 1] = z
+            place[i * 4 + 2] = nx
+            place[i * 4 + 3] = nz
+            y = land.ground_at(x, z)
+            turn = core.atan2_of(nx, nz)
+            m = vox.model(e, "For sale: ${rules.field_name(i)}") {
+                box_turned(x - nz * 0.7 - nx * 0.11, y, z + nx * 0.7 - nz * 0.11, 0.12, 1.9, 0.12, POST, turn)
+                box_turned(x + nz * 0.7 - nx * 0.11, y, z - nx * 0.7 - nz * 0.11, 0.12, 1.9, 0.12, POST, turn)
+                box_turned(x, y + 0.95, z, 1.86, 0.96, 0.08, RIM, turn)
+                box_turned(x + nx * 0.02, y + 1.01, z + nz * 0.02, 1.72, 0.84, 0.08, BOARD, turn)
+                jitter(0.0)
+            }
+            list.list_add_raw(fs.models, m as ptr)
+            o = engine.object(e, "Sign ${i}", null)
+            behaviour.object_set_position(o, core.vec3(x, y, z))
+            a = usable.action(u, o, "E", "Buy ${rules.field_name(i)}") {
+                action_at(core.vec3(0.0, 1.3, 0.0))
+                action_reach(5.0)
+                action_angle(1.0)
+                action_hold(0.6)
+            }
+            list.list_add_raw(fs.actions, a as ptr)
+            (fs.up as int[])[i] = 1
+        }
+        i = i + 1
+    }
+    return fs
+}
+
+// The field row a sign's action buys, or -1 when `a` is not a sign's.
+field_of(fs: *FieldSigns, a: *usable.Action) -> int {
+    i = 0
+    while i < fs.count {
+        if list.list_get_raw(fs.actions, i) == a as ptr { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+// Field `i` bought: its sign taken down.
+take_down(fs: *FieldSigns, i: int) {
+    if (fs.up as int[])[i] == 0 { return }
+    (fs.up as int[])[i] = 0
+    m = list.list_get_raw(fs.models, i) as *VoxModel
+    if m != null {
+        if m.cubes != null { (m.cubes as *Model).visible = false }
+        if m.cyls != null { (m.cyls as *Model).visible = false }
+    }
+    a = list.list_get_raw(fs.actions, i) as *usable.Action
+    if a != null { usable.action_enabled(a as ptr, false) }
+}
+
+// Where sign `i` stands, for a sparkle when it comes down.
+sign_at(fs: *FieldSigns, i: int) -> Vec3 {
+    place = fs.place as float[]
+    x = place[i * 4]
+    z = place[i * 4 + 1]
+    return core.vec3(x, land.ground_at(x, z) + 1.4, z)
+}
+
+// The words on every sign standing within 70 m of `eye`, this frame's.
+draw(fs: *FieldSigns, e: *Engine, eye: Vec3) {
+    o = engine.engine_hud(e)
+    place = fs.place as float[]
+    i = 0
+    while i < fs.count {
+        if (fs.up as int[])[i] != 0 {
+            x = place[i * 4]
+            z = place[i * 4 + 1]
+            nx = place[i * 4 + 2]
+            nz = place[i * 4 + 3]
+            dx = x - eye.x
+            dz = z - eye.z
+            if dx * dx + dz * dz < 4900.0 {
+                y = land.ground_at(x, z)
+                fx = x + nx * 0.07
+                fz = z + nz * 0.07
+                // the board's right is along it, as seen from in front
+                rx = nz
+                rz = 0.0 - nx
+                _a = hud.world_text_fixed(o, fx, y + 1.62, fz, rx, 0.0, rz, 0.0, 1.0, 0.0, 0.26, "FOR SALE", hud.rgba(0.70, 0.12, 0.08, 1.0))
+                _b = hud.world_text_fixed(o, fx, y + 1.33, fz, rx, 0.0, rz, 0.0, 1.0, 0.0, 0.15, rules.field_name(i), hud.rgba(0.20, 0.14, 0.08, 1.0))
+                _c = hud.world_text_fixed(o, fx, y + 1.13, fz, rx, 0.0, rz, 0.0, 1.0, 0.0, 0.17, "$${rules.dollars(rules.field_price(i))}", hud.rgba(0.20, 0.14, 0.08, 1.0))
+            }
+        }
+        i = i + 1
+    }
+}

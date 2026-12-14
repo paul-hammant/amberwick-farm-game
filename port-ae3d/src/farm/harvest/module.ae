@@ -43,10 +43,12 @@ const CUT_CAP = 65536          // cut clumps growing back at once
 
 struct Harvest {
     hits: ptr                  // *Overlaps
-    bits: ptr                  // *Emitter, the flying bits
+    bits: ptr                  // *Emitter, the flying bits: gold (wheat, barley, corn)
+    bits_violet: ptr           // lavender's
+    bits_dark: ptr             // sunflower seed and pumpkin vine
     stream: ptr                // *Emitter, grain streaming into the sack
     specks: ptr                // *Model, the loose grain
-    loose: ptr                 // float[LOOSE_CAP * 4]: x, y, z, 1 lying (2 golden), 0 gone
+    loose: ptr                 // float[LOOSE_CAP * 4]: x, y, z, 1 + crop lying (+10 golden), 0 gone
     loose_count: int
     cursor: int
     cut_codes: ptr             // int[CUT_CAP]: cut clumps, field index * 65536 + clump
@@ -56,6 +58,7 @@ struct Harvest {
     seed: int
     last_cut: int              // plants the last swing cut
     last_golden: int
+    locked: int                // the field row a swing reached but is not owned, or -1
 }
 
 var g_seed = 4242
@@ -65,13 +68,10 @@ rnd(h: *Harvest) -> float {
     return (h.seed as float) / 2147483648.0
 }
 
-harvest(e: *Engine) -> *Harvest {
-    h = heap.new(Harvest)
-    h.seed = 991
-    h.hits = overlap.overlaps(512) {
-        overlap_statics(false)
-    } as ptr
-    h.bits = particles.emitter(e, BITS) {
+// The flying bits of one colour: thrown up along the swing, tumbling and
+// settling where they land.
+bits(e: *Engine, cap: int, r: float, g: float, b: float) -> *Emitter {
+    return particles.emitter(e, cap) {
         gpu(true)
         position(0.0, 0.0, 0.0)
         direction(0.0, 1.0, 0.0, 55.0)
@@ -86,11 +86,22 @@ harvest(e: *Engine) -> *Harvest {
         size(0.024, 0.02)
         size_vary(0.6)
         spin(0.0 - 14.0, 14.0)
-        colour_over_life(0.0, 0.72, 0.50, 0.16, 1.0)
-        colour_over_life(0.7, 0.58, 0.40, 0.14, 1.0)
-        colour_over_life(1.0, 0.45, 0.33, 0.14, 0.0)
+        colour_over_life(0.0, r, g, b, 1.0)
+        colour_over_life(0.7, r * 0.8, g * 0.8, b * 0.85, 1.0)
+        colour_over_life(1.0, r * 0.62, g * 0.65, b * 0.85, 0.0)
         path_radius(0.35)
+    }
+}
+
+harvest(e: *Engine) -> *Harvest {
+    h = heap.new(Harvest)
+    h.seed = 991
+    h.hits = overlap.overlaps(512) {
+        overlap_statics(false)
     } as ptr
+    h.bits = bits(e, BITS, 0.72, 0.50, 0.16) as ptr
+    h.bits_violet = bits(e, BITS / 4, 0.42, 0.24, 0.58) as ptr
+    h.bits_dark = bits(e, BITS / 4, 0.30, 0.30, 0.14) as ptr
     h.stream = particles.emitter(e, 20000) {
         gpu(true)
         position(0.0, 0.0, 0.0)
@@ -130,12 +141,13 @@ harvest(e: *Engine) -> *Harvest {
     h.regrow_clock = 0.0
     h.last_cut = 0
     h.last_golden = 0
+    h.locked = 0 - 1
     return h
 }
 
 // ── The loose grain ────────────────────────────────────────────────────
 
-drop_speck(h: *Harvest, x: float, z: float, golden: bool) {
+drop_speck(h: *Harvest, x: float, z: float, crop: int, golden: bool) {
     loose = h.loose as float[]
     // the next free slot from the cursor; full, the oldest goes
     k = 0
@@ -151,8 +163,8 @@ drop_speck(h: *Harvest, x: float, z: float, golden: bool) {
     loose[slot * 4] = x
     loose[slot * 4 + 1] = y
     loose[slot * 4 + 2] = z
-    loose[slot * 4 + 3] = 1.0
-    if golden { loose[slot * 4 + 3] = 2.0 }
+    loose[slot * 4 + 3] = 1.0 + (crop as float)
+    if golden { loose[slot * 4 + 3] = 11.0 + (crop as float) }
     m = h.specks as *Model
     turn = core.quat_from_euler(0.0, rnd(h) * 6.283, (rnd(h) - 0.5) * 0.6)
     s = 0.8 + rnd(h) * 0.5
@@ -161,7 +173,20 @@ drop_speck(h: *Harvest, x: float, z: float, golden: bool) {
     if golden {
         core.model_set_instance_color(m, slot, 1.6, 1.15, 0.30)
     } else {
-        core.model_set_instance_color(m, slot, 0.80 * tone, 0.56 * tone, 0.20 * tone)
+        r, g, b = speck_colour(crop)
+        core.model_set_instance_color(m, slot, r * tone, g * tone, b * tone)
+    }
+}
+
+// A speck's colour: a grain of the crop's.
+speck_colour(crop: int) -> (float, float, float) {
+    match crop {
+        1 -> { return 0.86, 0.74, 0.42 }
+        2 -> { return 0.30, 0.28, 0.22 }
+        3 -> { return 0.95, 0.74, 0.18 }
+        4 -> { return 0.85, 0.40, 0.10 }
+        5 -> { return 0.48, 0.32, 0.66 }
+        _ -> { return 0.80, 0.56, 0.20 }
     }
 }
 
@@ -194,16 +219,41 @@ loose_near(h: *Harvest, at: Vec3, radius: float) -> bool {
 // ── Cutting ────────────────────────────────────────────────────────────
 
 // A swing from the feet at `at`, facing `ahead` (level), reaching `reach`
-// metres over `half` radians either side: the field's ripe standing clumps
-// in it cut. How many fell.
-swing(h: *Harvest, f: *Field, field_index: int, at: Vec3, ahead: Vec3, reach: float, half: float, l: *Ledger) -> int {
+// metres over `half` radians either side: the ripe standing clumps of every
+// owned field in it cut (pumpkins are picked, not cut). A field not owned
+// keeps its plants and is named in `locked`. How many fell.
+swing(h: *Harvest, fields: ptr, at: Vec3, ahead: Vec3, reach: float, half: float, l: *Ledger) -> int {
+    h.locked = 0 - 1
+    fell = 0
+    golden = 0
+    axis = core.v3_normalize(core.vec3(ahead.x, 0.0, ahead.z))
+    n = list.size(fields)
+    j = 0
+    while j < n {
+        f = list.get_raw(fields, j) as *Field
+        if f.crop != rules.PUMPKIN && crops.inside(f, at.x, at.z, reach + 0.6) {
+            c, g = swing_field(h, f, j, at, axis, reach, half, l)
+            fell = fell + c
+            golden = golden + g
+        }
+        j = j + 1
+    }
+    l.cut = l.cut + fell
+    l.golden_cut = l.golden_cut + golden
+    h.last_cut = fell
+    h.last_golden = golden
+    return fell
+}
+
+swing_field(h: *Harvest, f: *Field, field_index: int, at: Vec3, axis: Vec3, reach: float, half: float, l: *Ledger) -> (int, int) {
     hits = h.hits as *Overlaps
     apex = core.vec3(at.x, at.y + 0.45, at.z)
-    axis = core.v3_normalize(core.vec3(ahead.x, 0.0, ahead.z))
     // the candidates are the instances the cone touches (each its bounding
     // sphere, about 0.6 m round); a plant falls when its foot is in the arc
     cone = overlap.cone(apex, axis, half, reach)
     n = overlap.model(hits, f.model as *Model, cone)
+    owned = rules.field_owned(l, f.index)
+    straight = rules.swing_gathers(l)
     fell = 0
     golden = 0
     k = 0
@@ -215,45 +265,140 @@ swing(h: *Harvest, f: *Field, field_index: int, at: Vec3, ahead: Vec3, reach: fl
             fz = crops.foot_z(f, i)
             in_arc = overlap.point_distance(cone, core.vec3(fx, apex.y, fz)) <= 0.0
         }
-        if in_arc && crops.cut(f, i) < 0.5 && crops.growth(f, i) >= 0.95 {
+        if in_arc && crops.standing(f, i) {
+            if !owned {
+                h.locked = f.index
+                break
+            }
             gold = crops.golden(f, i)
             crops.set_clump(f, i, 0.0, 0.0, 1.0)
-            if h.cut_count < CUT_CAP {
-                (h.cut_codes as int[])[h.cut_count] = field_index * 65536 + i
-                (h.cut_time as float[])[h.cut_count] = 0.0
-                h.cut_count = h.cut_count + 1
-            }
+            remember_cut(h, field_index, i)
             fell = fell + 1
             x = crops.foot_x(f, i)
             z = crops.foot_z(f, i)
-            // the grain lies round where it fell, thrown a little forward
-            drop_speck(h, x + (rnd(h) - 0.5) * 0.6 + axis.x * 0.3, z + (rnd(h) - 0.5) * 0.6 + axis.z * 0.3, gold)
+            if straight > 0.0 && rnd(h) < straight && rules.add_crop(l, f.crop, 1, gold) == 1 {
+                // Swift Harvest: straight into the sack
+            } else {
+                // the grain lies round where it fell, thrown a little forward
+                drop_speck(h, x + (rnd(h) - 0.5) * 0.6 + axis.x * 0.3, z + (rnd(h) - 0.5) * 0.6 + axis.z * 0.3, f.crop, gold)
+            }
             if gold { golden = golden + 1 }
         }
         k = k + 1
     }
-    l.cut = l.cut + fell
-    l.golden_cut = l.golden_cut + golden
-    h.last_cut = fell
-    h.last_golden = golden
-    if fell > 0 {
-        // the bits along the arc, from the right of the swing to its left
-        em = h.bits as *Emitter
-        particles.clear_path(em)
-        right = core.vec3(0.0 - axis.z, 0.0, axis.x)
-        s = 0
-        while s <= 6 {
-            a = half - 2.0 * half * (s as float) / 6.0
-            d = core.v3_add(core.v3_mul(axis, cos(a) * reach * 0.75), core.v3_mul(right, sin(a) * reach * 0.75))
-            px = at.x + d.x
-            pz = at.z + d.z
-            particles.path_point(em as ptr, px, land.ground_at(px, pz) + 0.7, pz)
-            s = s + 1
-        }
-        particles.set_direction(em, core.vec3(axis.x * 0.5, 1.0, axis.z * 0.5), 60.0)
-        particles.burst(em, fell * BITS_A_PLANT)
+    if fell > 0 { throw_bits(h, f.crop, at, axis, reach, half, fell) }
+    return fell, golden
+}
+
+remember_cut(h: *Harvest, field_index: int, i: int) {
+    if h.cut_count < CUT_CAP {
+        (h.cut_codes as int[])[h.cut_count] = field_index * 65536 + i
+        (h.cut_time as float[])[h.cut_count] = 0.0
+        h.cut_count = h.cut_count + 1
     }
+}
+
+// The bits along the arc, from the right of the swing to its left.
+throw_bits(h: *Harvest, crop: int, at: Vec3, axis: Vec3, reach: float, half: float, fell: int) {
+    em = h.bits as *Emitter
+    if crop == rules.LAVENDER { em = h.bits_violet as *Emitter }
+    if crop == rules.SUNFLOWER || crop == rules.PUMPKIN { em = h.bits_dark as *Emitter }
+    particles.clear_path(em)
+    right = core.vec3(0.0 - axis.z, 0.0, axis.x)
+    s = 0
+    while s <= 6 {
+        a = half - 2.0 * half * (s as float) / 6.0
+        d = core.v3_add(core.v3_mul(axis, cos(a) * reach * 0.75), core.v3_mul(right, sin(a) * reach * 0.75))
+        px = at.x + d.x
+        pz = at.z + d.z
+        particles.path_point(em as ptr, px, land.ground_at(px, pz) + 0.7, pz)
+        s = s + 1
+    }
+    particles.set_direction(em, core.vec3(axis.x * 0.5, 1.0, axis.z * 0.5), 60.0)
+    particles.burst(em, fell * BITS_A_PLANT)
+}
+
+// Every ripe standing clump of every owned field cut at once: the Big
+// Harvest bell. The grain lies where it fell. How many fell.
+cut_everything(h: *Harvest, fields: ptr, l: *Ledger) -> int {
+    fell = 0
+    n = list.size(fields)
+    j = 0
+    while j < n {
+        f = list.get_raw(fields, j) as *Field
+        if rules.field_owned(l, f.index) {
+            k = 0
+            while k < f.count {
+                if crops.standing(f, k) {
+                    gold = crops.golden(f, k)
+                    crops.set_clump(f, k, 0.0, 0.0, 1.0)
+                    remember_cut(h, j, k)
+                    if k % 3 == 0 { drop_speck(h, crops.foot_x(f, k), crops.foot_z(f, k), f.crop, gold) }
+                    if gold { l.golden_cut = l.golden_cut + 1 }
+                    fell = fell + 1
+                }
+                k = k + 1
+            }
+        }
+        j = j + 1
+    }
+    l.cut = l.cut + fell
     return fell
+}
+
+// A burst of golden sparks at `at`: a field bought, a goal reached.
+sparkle(h: *Harvest, at: Vec3, n: int) {
+    em = h.stream as *Emitter
+    particles.clear_path(em)
+    particles.path_point(em as ptr, at.x, at.y, at.z)
+    particles.move_force(em, 0, at.x, at.y - 100.0, at.z)
+    particles.set_direction(em, core.vec3(0.0, 1.0, 0.0), 80.0)
+    particles.burst(em, n)
+}
+
+// ── Picking ────────────────────────────────────────────────────────────
+
+// The ripe pumpkin in reach in front of `eye` looking `look`: its field's
+// place in `fields` * 65536 + its clump, or -1.
+pick_target(h: *Harvest, fields: ptr, eye: Vec3, look: Vec3) -> int {
+    best = 0 - 1
+    best_d = 9.0
+    n = list.size(fields)
+    j = 0
+    while j < n {
+        f = list.get_raw(fields, j) as *Field
+        if f.crop == rules.PUMPKIN && crops.inside(f, eye.x, eye.z, 3.0) {
+            k = 0
+            while k < f.count {
+                dx = crops.foot_x(f, k) - eye.x
+                dz = crops.foot_z(f, k) - eye.z
+                d2 = dx * dx + dz * dz
+                if d2 < best_d && crops.standing(f, k) {
+                    d = sqrt(d2)
+                    if d < 0.6 || (dx * look.x + dz * look.z) / d > 0.55 {
+                        best = j * 65536 + k
+                        best_d = d2
+                    }
+                }
+                k = k + 1
+            }
+        }
+        j = j + 1
+    }
+    return best
+}
+
+// The pumpkin `code` (pick_target's) picked into the sack: true when it fit.
+pick(h: *Harvest, fields: ptr, code: int, l: *Ledger) -> bool {
+    f = list.get_raw(fields, code / 65536) as *Field
+    k = code % 65536
+    if !rules.field_owned(l, f.index) { return false }
+    if rules.add_crop(l, rules.PUMPKIN, 1, false) == 0 { return false }
+    crops.set_clump(f, k, 0.0, 0.0, 1.0)
+    remember_cut(h, code / 65536, k)
+    l.cut = l.cut + 1
+    throw_bits(h, rules.PUMPKIN, core.vec3(crops.foot_x(f, k), 0.0, crops.foot_z(f, k)), core.vec3(1.0, 0.0, 0.0), 0.3, 3.0, 1)
+    return true
 }
 
 // ── Gathering ──────────────────────────────────────────────────────────
@@ -276,7 +421,9 @@ gather(h: *Harvest, aim: Vec3, feet: Vec3, radius: float, most: int, sack_at: Ve
             da = (x - aim.x) * (x - aim.x) + (z - aim.z) * (z - aim.z)
             df = (x - feet.x) * (x - feet.x) + (z - feet.z) * (z - feet.z)
             if da < r2 || df < r2 {
-                if rules.add_grain(l, 1, state > 1.5) == 0 { break }
+                golden = state > 10.5
+                crop = ((state + 0.5) as int - 1) % 10
+                if rules.add_crop(l, crop, 1, golden) == 0 { break }
                 if took < 12 { particles.path_point(em as ptr, x, loose[k * 4 + 1] + 0.05, z) }
                 lift_speck(h, k)
                 took = took + 1
@@ -297,7 +444,7 @@ gather(h: *Harvest, aim: Vec3, feet: Vec3, radius: float, most: int, sack_at: Ve
 
 // The cut clumps of every field grown on by `seconds`: a stubble for its
 // first STUBBLE_SECONDS, then a shoot ripening to gold.
-grow(h: *Harvest, fields: ptr, seconds: float, raining: bool) {
+grow(h: *Harvest, fields: ptr, seconds: float, raining: bool, mul: float, golden_odds: int) {
     h.regrow_clock = h.regrow_clock + seconds
     if h.regrow_clock < REGROW_TICK { return }
     step = h.regrow_clock
@@ -315,13 +462,13 @@ grow(h: *Harvest, fields: ptr, seconds: float, raining: bool) {
             k = k + 1
             continue
         }
-        g = rules.regrow(crops.growth(f, i), step, raining)
+        g = rules.regrow_crop(f.crop, crops.growth(f, i), step, raining, mul)
         ripe = 0.0
         if g > 0.55 { ripe = (g - 0.55) / 0.45 }
         if g >= 1.0 {
             // grown: gold again, maybe golden this time, and off the list
             r = 0.88 + 0.12 * rnd(h)
-            if (rnd(h) * (rules.GOLDEN_ODDS as float)) < 1.0 { r = 2.0 }
+            if f.crop != rules.PUMPKIN && (rnd(h) * (golden_odds as float)) < 1.0 { r = 2.0 }
             crops.set_clump(f, i, r, 1.0, 0.0)
             last = h.cut_count - 1
             codes[k] = codes[last]
@@ -335,7 +482,7 @@ grow(h: *Harvest, fields: ptr, seconds: float, raining: bool) {
 }
 
 // Every cut clump grown at once (a night's sleep, the debug start).
-grow_all(h: *Harvest, fields: ptr) {
+grow_all(h: *Harvest, fields: ptr, golden_odds: int) {
     times = h.cut_time as float[]
     k = 0
     while k < h.cut_count {
@@ -343,7 +490,7 @@ grow_all(h: *Harvest, fields: ptr) {
         k = k + 1
     }
     h.regrow_clock = REGROW_TICK
-    grow(h, fields, 1000.0, false)
+    grow(h, fields, 1000.0, false, 1.0, golden_odds)
 }
 
 cut_waiting(h: *Harvest) -> int { return h.cut_count }
