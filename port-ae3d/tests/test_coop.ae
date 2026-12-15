@@ -1,0 +1,121 @@
+// The hens' night (farm.life) and the coop's door (farm.dressing). The hens
+// alone, with no engine: a Life with a flock of hens (and the butterflies
+// evening() puts to rest), stepped by coop_step. The door on the dressing
+// made on an engine that is never run.
+
+import std.spec
+import ae3d.core
+import ae3d.engine
+import ae3d.loader
+import ae3d.creatures
+import ae3d.core (Vec3)
+import farm.life
+import farm.life (Life)
+import farm.dressing
+import farm.dressing (Dressing)
+import farm.rules
+
+extern calloc(count: int, size: int) -> ptr
+
+const TICK = 0.05
+
+small_life() -> *Life {
+    w = heap.new(Life)
+    w.hens = creatures.herd(loader.cube(0.3), life.HENS) as ptr
+    w.butterflies = creatures.flock(loader.cube(0.1), 2) as ptr
+    w.hen_in = calloc(life.HENS, 4)
+    w.egg_at = calloc(life.EGGS * 3, 8)
+    // the first hen on the ramp, the rest across the yard
+    k = 0
+    while k < life.HENS {
+        at = core.vec3(0.0 - 5.0 + (k as float), 0.0, 10.0)
+        if k == 0 { at = core.vec3(life.DOOR_X, 0.0, life.DOOR_Z) }
+        creatures.set_position(w.hens as *Flock, k, at)
+        k = k + 1
+    }
+    return w
+}
+
+steps(w: *Life, seconds: float) {
+    t = 0.0
+    while t < seconds {
+        life.coop_step(w, TICK)
+        t = t + TICK
+    }
+}
+
+at_roost(w: *Life, k: int) -> bool {
+    p = creatures.position(w.hens as *Flock, k)
+    r = life.roost(k)
+    dx = p.x - r.x
+    dz = p.z - r.z
+    return dx * dx + dz * dz < 0.0001
+}
+
+night(fw: @keep ptr) {
+    spec.describe(fw, "the hens' night") {
+        w = small_life()
+        life.evening(w, false)
+        spec.it("by day none is in and the door is open") callback {
+            spec.assert_eq(life.hens_in(w), 0)
+            spec.assert_true(life.coop_open(w))
+        }
+        life.evening(w, true)
+        steps(w, TICK)
+        spec.it("at dusk the one on the ramp goes in") callback { spec.assert_eq(life.hens_in(w), 1) }
+        spec.it("and sits at her roost inside") callback { spec.assert_true(at_roost(w, 0)) }
+        spec.it("the door stays open for the others") callback { spec.assert_true(life.coop_open(w)) }
+        steps(w, life.COOP_LATE)
+        spec.it("those still out once it is late are put in") callback { spec.assert_eq(life.hens_in(w), life.HENS) }
+        spec.it("every one at her own roost") callback {
+            spec.assert_true(at_roost(w, 3))
+            spec.assert_true(at_roost(w, life.HENS - 1))
+        }
+        spec.it("then the door shuts") callback { spec.assert_false(life.coop_open(w)) }
+        life.lay(w)
+        spec.it("a hen in the coop lays nothing in the yard") callback { spec.assert_eq(life.eggs_lying(w), 0) }
+        life.evening(w, false)
+        spec.it("in the morning the door opens") callback { spec.assert_true(life.coop_open(w)) }
+        steps(w, life.DOOR_WAIT - 0.2)
+        spec.it("nobody comes out while it is going up") callback { spec.assert_eq(life.hens_in(w), life.HENS) }
+        steps(w, 0.3)
+        spec.it("then the first comes out") callback { spec.assert_eq(life.hens_in(w), life.HENS - 1) }
+        spec.it("onto the ramp") callback {
+            p = creatures.position(w.hens as *Flock, 0)
+            spec.assert_near(p.x, life.DOOR_X, 0.0001)
+            spec.assert_true(p.z > life.DOOR_Z)
+        }
+        steps(w, life.HEN_OUT_EVERY * 0.9)
+        spec.it("and the next a moment later") callback { spec.assert_eq(life.hens_in(w), life.HENS - 2) }
+        steps(w, life.HEN_OUT_EVERY * (life.HENS as float))
+        spec.it("until all are out") callback { spec.assert_eq(life.hens_in(w), 0) }
+    }
+}
+
+door(fw: @keep ptr) {
+    spec.describe(fw, "the coop's door") {
+        d = dressing.dressing(engine.engine_new())
+        l = rules.ledger()
+        far = core.vec3(500.0, 0.0, 500.0)
+        spec.it("starts open") callback { spec.assert_near(dressing.door_lift(d), 1.0, 0.0001) }
+        dressing.coop_door(d, false)
+        dressing.update(d, engine.engine_new(), 0.4, l, far, 0.0)
+        spec.it("slides down when it is wanted shut") callback {
+            lift = dressing.door_lift(d)
+            spec.assert_true(lift > 0.0 && lift < 1.0)
+        }
+        dressing.update(d, engine.engine_new(), 1.0, l, far, 0.0)
+        spec.it("and is shut within a second or so") callback { spec.assert_near(dressing.door_lift(d), 0.0, 0.0001) }
+        dressing.coop_door(d, true)
+        dressing.update(d, engine.engine_new(), 1.0, l, far, 0.0)
+        spec.it("and open again") callback { spec.assert_near(dressing.door_lift(d), 1.0, 0.0001) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the hens' night and the coop's door (farm.life, farm.dressing)")
+    night(fw)
+    door(fw)
+    return spec.run_summary(fw)
+}

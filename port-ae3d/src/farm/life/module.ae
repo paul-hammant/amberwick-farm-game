@@ -7,7 +7,9 @@
 //
 // - Ten chickens peck about the yard and scatter from the farmer; now and
 //   then one lays an egg in the straw (a soft twinkle), picked up by
-//   walking over it.
+//   walking over it. At dusk they make for the coop's door and go in (any
+//   still out after COOP_LATE seconds are put in); the door shuts once all
+//   are in. In the morning it opens and they come out one at a time.
 // - Five cows, each with her name, graze the pasture; E milks one once a day.
 // - The dog (Biscuit) trots after the farmer, sits when he stops, naps if he
 //   stands long, and wags when petted (E).
@@ -62,6 +64,16 @@ const CIRCLERS = 5
 
 const COOP_X = 0.0 - 25.0
 const COOP_Z = 18.0
+// Where a hen goes in: on the ramp before the door, the coop's south face
+// at COOP_Z + 2.5; how near counts as in; how long after dusk the last are
+// put in; how long the door takes to open before the first comes out, and
+// then one every HEN_OUT_EVERY seconds.
+const DOOR_X = 0.0 - 25.0
+const DOOR_Z = 21.4
+const IN_NEAR = 0.9
+const COOP_LATE = 40.0
+const DOOR_WAIT = 1.2
+const HEN_OUT_EVERY = 0.45
 const HIVE_X = 92.0
 const HIVE_Z = 0.0 - 6.0
 
@@ -192,6 +204,10 @@ struct Life {
     crows_off: bool            // a flock was scared off
     scared_away: bool          // the scarecrow turned one away
     jumped: bool               // a fish jumped
+    // the hens' night in the coop
+    hen_in: ptr                // int[HENS]: 1 inside
+    coop_night: bool
+    coop_clock: float          // seconds since dusk, or since the door was wanted open
     // the machines animals step out of the way of
     dodge_push: ptr            // list of *Pusher, one a machine
     dodge_threats: ptr         // list of lists of *CreatureThreat, the same order
@@ -399,6 +415,7 @@ life(e: *Engine, u: *Usables, farmer: *Pusher) -> *Life {
     w.fish_t = 2.0
     w.dodge_push = list.list_new()
     w.dodge_threats = list.list_new()
+    w.hen_in = calloc(HENS, 4)
     // Every flock's models into the world now they are instanced: added
     // before, OpenGL draws them as one plain copy each, the hens not at all
     // and a horse as a triangle across the sky (ENGINE_GAPS.md #8).
@@ -986,15 +1003,19 @@ update(w: *Life, delta: float, feet: Vec3, moving: bool, machine: Vec3, fields: 
         bees = w.bees as *Flock
         creatures.seek(bees, HIVE_X + 10.0 + 8.0 * sin(w.clock * 0.2), 1.2, HIVE_Z - 8.0 + 6.0 * cos(w.clock * 0.13), 0.4)
     }
+    coop_step(w, delta)
     creatures.advance(delta)
+    hold_roosts(w)
 }
 
 // Night: the hens home to the coop, the butterflies at rest; morning, out.
 evening(w: *Life, night: bool) {
     h = w.hens as *Flock
+    w.coop_night = night
+    w.coop_clock = 0.0
     if night {
-        creatures.arrive(h, COOP_X + 0.5, 0.0, COOP_Z + 1.0, 3.0, 3.0)
-    } else {
+        creatures.arrive(h, DOOR_X, 0.0, DOOR_Z + 0.3, 3.0, 3.0)
+    } else if hens_in(w) == 0 {
         creatures.arrive_off(h)
     }
     b = w.butterflies as *Flock
@@ -1012,6 +1033,7 @@ lay(w: *Life) {
     while k < EGGS {
         if at[k * 3 + 2] == 0.0 {
             hen = (rnd() * (HENS as float)) as int
+            if (w.hen_in as int[])[hen] != 0 { return }
             p = creatures.position(w.hens as *Flock, hen)
             at[k * 3] = p.x
             at[k * 3 + 1] = p.z
@@ -1057,6 +1079,79 @@ dog_step(w: *Life, delta: float, feet: Vec3, moving: bool) {
         creatures.wag(d, 0.05, 1.0)
     } else {
         creatures.wag(d, 0.45, 6.0)
+    }
+}
+
+// ── The hens' night ────────────────────────────────────────────────────
+
+// How many hens are in the coop.
+hens_in(w: *Life) -> int {
+    n = 0
+    k = 0
+    while k < HENS {
+        n = n + (w.hen_in as int[])[k]
+        k = k + 1
+    }
+    return n
+}
+
+// Whether the coop's door should be open: by day, and at night until every
+// hen is in.
+coop_open(w: *Life) -> bool { return !w.coop_night || hens_in(w) < HENS }
+
+// Hen k's roost inside the coop: two rows of five.
+roost(k: int) -> Vec3 {
+    x = COOP_X - 2.0 + ((k % 5) as float)
+    z = COOP_Z - 0.9 + ((k / 5) as float) * 1.7
+    return core.vec3(x, land.ground_at(x, z), z)
+}
+
+// A frame of the hens' night: in at the door by night (or put in once it is
+// late), held at their roosts; out one at a time once the door is up.
+coop_step(w: *Life, delta: float) {
+    h = w.hens as *Flock
+    inside = w.hen_in as int[]
+    w.coop_clock = w.coop_clock + delta
+    k = 0
+    if w.coop_night {
+        while k < HENS {
+            if inside[k] == 0 {
+                p = creatures.position(h, k)
+                dx = p.x - DOOR_X
+                dz = p.z - DOOR_Z
+                if dx * dx + dz * dz < IN_NEAR * IN_NEAR || w.coop_clock > COOP_LATE { inside[k] = 1 }
+            }
+            k = k + 1
+        }
+    } else if hens_in(w) > 0 && w.coop_clock > DOOR_WAIT {
+        // the next one out, onto the ramp, heading into the yard
+        out = ((w.coop_clock - DOOR_WAIT) / HEN_OUT_EVERY) as int + 1
+        let_out = HENS - hens_in(w)
+        while k < HENS && let_out < out {
+            if inside[k] != 0 {
+                inside[k] = 0
+                creatures.set_position(h, k, core.vec3(DOOR_X, land.ground_at(DOOR_X, DOOR_Z + 0.4), DOOR_Z + 0.4))
+                creatures.set_velocity(h, k, core.vec3(0.0, 0.0, 0.8))
+                let_out = let_out + 1
+            }
+            k = k + 1
+        }
+        if hens_in(w) == 0 { creatures.arrive_off(h) }
+    }
+    hold_roosts(w)
+}
+
+// The hens inside kept at their roosts, still.
+hold_roosts(w: *Life) {
+    h = w.hens as *Flock
+    inside = w.hen_in as int[]
+    k = 0
+    while k < HENS {
+        if inside[k] != 0 {
+            creatures.set_position(h, k, roost(k))
+            creatures.set_velocity(h, k, core.vec3(0.0, 0.0, 0.0))
+        }
+        k = k + 1
     }
 }
 

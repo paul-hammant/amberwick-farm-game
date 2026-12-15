@@ -26,7 +26,8 @@ import farm.rules (Ledger)
 
 extern calloc(count: int, size: int) -> ptr
 
-exports (Dressing, dressing, update, gate_open, GATES, YARD_GATES, OPEN_ANGLE, NEAR, field_gate)
+exports (Dressing, dressing, update, gate_open, GATES, YARD_GATES, OPEN_ANGLE, NEAR, field_gate,
+         coop_door, door_lift, DOOR_LIFT)
 
 // The gates: the yard's six mouths, the pasture's, then the six fields'
 // (in the fields' order, rules.field_*).
@@ -42,6 +43,13 @@ const HINGE = 0x66492f
 const IRON = 0x5c5c55
 const GOLD = 0xc9a227
 
+// The coop's pop-hole door: a panel sliding up its rails, DOOR_LIFT metres
+// open, at DOOR_RATE a second (about a second to open or shut).
+const COOP_X = 0.0 - 25.0
+const COOP_Z = 18.0
+const DOOR_LIFT = 0.85
+const DOOR_RATE = 1.2
+
 struct Dressing {
     gates: ptr          // list of *VoxModel, one leaf each, kept for moving
     hinge: ptr          // float[GATES * 3]: hinge x, z, the shut leaf's yaw
@@ -51,6 +59,20 @@ struct Dressing {
     vane_at: Vec3
     vane_yaw: float
     placed: bool        // every gate put where it stands, once
+    door: ptr           // *VoxModel, the coop's pop-hole door, kept
+    door_up: float      // 0 shut .. 1 open
+    door_want: bool
+}
+
+// The coop's door wanted open (day, or hens still going in) or shut.
+coop_door(d: *Dressing, open: bool) { d.door_want = open }
+
+// How far up the door is, 0 shut .. 1 open.
+door_lift(d: *Dressing) -> float { return d.door_up }
+
+place_door(d: *Dressing) {
+    y = land.ground_at(COOP_X, COOP_Z)
+    vox.place(d.door as *VoxModel, core.vec3(COOP_X, y + 0.36 + d.door_up * DOOR_LIFT, COOP_Z + 2.68), core.quat_rotate(0.0, core.vec3(0.0, 1.0, 0.0)))
 }
 
 // Gate `k`'s gap: its centre, its width, and whether it runs along x.
@@ -219,6 +241,27 @@ dressing(e: *Engine) -> *Dressing {
         box(0.0, 2.25, 0.0, 0.3, 0.3, 0.3, GOLD)
     } as ptr
     d.vane_yaw = 0.0
+
+    // the coop's pop-hole: its rails either side of the doorway, and the
+    // door between them, open by day
+    cy = land.ground_at(COOP_X, COOP_Z)
+    _rails = vox.model(e, "Coop door rails") {
+        box(COOP_X - 0.6, cy + 0.3, COOP_Z + 2.68, 0.07, 1.82, 0.08, HINGE)
+        box(COOP_X + 0.6, cy + 0.3, COOP_Z + 2.68, 0.07, 1.82, 0.08, HINGE)
+        box(COOP_X, cy + 2.08, COOP_Z + 2.68, 1.27, 0.07, 0.08, HINGE)
+    }
+    d.door = vox.model(e, "Coop door") {
+        keep()
+        jitter(0.05)
+        box(0.0 - 0.27, 0.0, 0.0, 0.52, 0.88, 0.05, RAIL_LIGHT)
+        box(0.27, 0.0, 0.0, 0.52, 0.88, 0.05, RAIL)
+        box(0.0, 0.62, 0.035, 1.04, 0.1, 0.03, HINGE)
+        box(0.0, 0.16, 0.035, 1.04, 0.1, 0.03, HINGE)
+        box(0.0, 0.9, 0.0, 0.16, 0.06, 0.07, IRON)
+    } as ptr
+    d.door_up = 1.0
+    d.door_want = true
+    place_door(d)
     return d
 }
 
@@ -266,6 +309,20 @@ update(d: *Dressing, e: *Engine, delta: float, l: *Ledger, who: Vec3, wet: float
     d.vane_yaw = d.vane_yaw + dy * ease
     d.placed = true
     vox.place(d.vane as *VoxModel, d.vane_at, core.quat_rotate(d.vane_yaw, core.vec3(0.0, 1.0, 0.0)))
+    // the coop's door sliding to where it is wanted
+    want_up = 0.0
+    if d.door_want { want_up = 1.0 }
+    if d.door_up != want_up {
+        move = delta * DOOR_RATE
+        if want_up > d.door_up {
+            d.door_up = d.door_up + move
+            if d.door_up > 1.0 { d.door_up = 1.0 }
+        } else {
+            d.door_up = d.door_up - move
+            if d.door_up < 0.0 { d.door_up = 0.0 }
+        }
+        place_door(d)
+    }
     rate = 6.5
     if wet > 0.55 { rate = 2.0 }
     particles.set_rate(d.smoke as *Emitter, rate)

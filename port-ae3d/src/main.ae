@@ -1057,6 +1057,10 @@ update(state: ptr, go: *GameObject, delta: float) {
         // the gates open for the farmer on foot, or for the machine he drives
         who = engine.engine_camera(e).position
         if f.driving != null { who = machines.position(f.driving as *Machine) } else if f.player != null { who = player.feet(f.player as *Player) }
+        if f.life != null { dressing.coop_door(f.dressing as *Dressing, life.coop_open(f.life as *Life)) }
+        if f.life != null && core.env_int("AMBERWICK_COOP_LOG", 0) != 0 && ((f.time * 0.5) as int) != (((f.time - delta) * 0.5) as int) {
+            println("coop t=${f.time} hour ${f.hour} in ${life.hens_in(f.life as *Life)} door ${dressing.door_lift(f.dressing as *Dressing)}")
+        }
         dressing.update(f.dressing as *Dressing, e, delta, l, who, (f.day as *Daytime).rain)
     }
     uses.refresh(f.uses as *Uses, l, fishing.active(f.fishing as *Fishing))

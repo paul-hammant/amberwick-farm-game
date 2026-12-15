@@ -370,7 +370,12 @@ missing.
    sheep, ducks, horses, a cat; crows that raid the fields, chased by the
    farmer or a machine, turned away by the scarecrow; butterflies, rabbits,
    bird flocks, jumping fish, fireflies; beehives filling with honey).
-   Partial: the hens go home at night but there is no coop door; the dog does
+   Since done: at dusk the hens make for the coop's door and go in, held at
+   their roosts overnight (any still out after 40 s are put in); the pop-hole
+   door slides down once all are in and up in the morning, when they come out
+   one at a time. The original never had this (its door is a dark box and the
+   hens roost in the run); PROMPT.md asks for it. `AMBERWICK_COOP_LOG=1`
+   prints how many are in. Partial: the dog does
    not wait at the door, chase the hens, run beside the tractor or sleep by
    his doghouse; the cows do not turn their heads to look or block the
    farmer; no dust or pollen motes.
@@ -443,6 +448,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_dressing (8) | farm.dressing, headless | which gates open: the yard's within 9 m, a field's when bought |
 | test_scythe (17) | farm.scythe over ae3d.viewmodel, headless | the swoosh: hidden at rest, shown through the stroke, faded after; brightest at the blade; gold and brighter with the Golden Scythe |
 | test_dodge (17) | farm.machines + farm.life over ae3d.creatures, no engine | each machine's reach from what it is doing; who is pushed out how far; how far each kind flees; nothing fled once it stops |
+| test_coop (18) | farm.life + farm.dressing over ae3d.creatures, headless | in at the door at dusk, the late ones put in, the door shut only once all are in, nothing laid from inside, out one at a time once the door is up; the door sliding |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound
@@ -454,7 +460,9 @@ sack's capacity changed; the gates with a longer reach, a field gate always
 open and the field index off by one; the swoosh with the gold ignored, left
 showing when the scythe is put away, and never fading. The dodge with the
 cows shoved like hens, the dog left inside, the tractor's driver ignored and
-the flee never switched off.
+the flee never switched off. The coop with no late cut-off, the door shut at
+dusk, the hens out before the door is up, laying from inside, and the door
+never moving.
 
 The fixed places to use moved out of main.ae into farm.uses for this; the
 machines' prompts stay with the machines in main.ae.
