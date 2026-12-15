@@ -485,6 +485,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_sounds (16) | farm.sound over ae3d.synth, rendered offline; farm.life's call gaps | loudness with distance; each new voice sounds, ends when it should, fainter far off; the reel stops with the combine; the village's fireworks fainter; the calls' least gaps |
 | test_loading (5) | farm.loading, alone | the flavour line by how far the build has got |
 | test_demos (10) | farm.demos, alone | the chosen demo's block fills the plan and no other's; the player's input where the demo says nothing |
+| test_harvest (36) | farm.harvest on real fields (farm.crops) over ae3d.overlap, headless | a swing cuts the ripe wheat in its arc and no more, the grain lies, gathering takes it (no more than asked, no more than fits), a field not bought is not cut but named, stubble then shoot then gold, golden ears into golden grain, the bell cuts every owned field and no other, a machine keeps or drops, a pumpkin picked only once its field is bought and never cut |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound
@@ -496,7 +497,10 @@ sack's capacity changed; the gates with a longer reach, a field gate always
 open and the field index off by one; the swoosh with the gold ignored, left
 showing when the scythe is put away, and never fading. The dodge with the
 cows shoved like hens, the dog left inside, the tractor's driver ignored and
-the flee never switched off. The coop with no late cut-off, the door shut at
+the flee never switched off. The harvest with nine faults (cutting fields
+not bought, no grain lying, gathering past its limit or into a full sack,
+no stubble time, the bell cutting every field, the cutter dropping what it
+should keep, picking from a field not bought, golden ears not counted). The coop with no late cut-off, the door shut at
 dusk, the hens out before the door is up, laying from inside, and the door
 never moving. The dog chasing at night, chasing hens in the
 coop, sleeping before waiting at the door, never scattering the hens and
@@ -532,6 +536,32 @@ over and when; farm.saves writes and reads the slot. The split was checked
 frame by frame: fifteen demo and start frames are identical to the pixel to
 the ones before it, and a save made after demo 2's sale continues with its
 $337.
+
+## Coverage (2026-12-15)
+
+`./coverage.sh` builds every suite and the game with `ae build --coverage`,
+runs the suites, plays the game through every demo and a few starts (night,
+a storm, crows, Low, third person, flying, a save and a continue), and
+prints each module's share of lines run by the suites, by the demo runs and
+by either (build/cov/). The demo runs only play; the suites assert. Over
+the 9,349 lines either build compiles:
+
+| | suites | demo runs | either |
+|---|---|---|---|
+| all farm code | 37.2% | 92.5% | 94.6% |
+| farm.harvest | 94.4% (2.0% before test_harvest) | 91.0% | 99.8% |
+
+Fully or nearly held by suites: controls, scythe, uses, crop hooks,
+dressing, savegame, demos, harvest, rules (88%). The frame's own modules
+(onfoot, driving, news, world, boot, saves, daytime, the HUD) only play in
+the demo runs. Nothing yet runs: a fish caught or got away
+(fishing.step's later states), crows landing and eating a field, the
+rest of a storm, and climbing down from a machine.
+
+Each demo now says where it starts (farm.demos), so AMBERWICK_DEMO=n plays
+on its own. Demo 1 stands in the home wheat (it swung at the empty yard,
+so nothing ever cut a field) and demo 13 faces the bell (it faced away and
+never rang).
 
 ## Next
 
