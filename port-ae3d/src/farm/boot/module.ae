@@ -1,0 +1,264 @@
+// farm.boot: the farm built a stage a frame, behind the loading screen.
+//
+// The stages are a table, each a name and a block run when its turn comes:
+//
+//     b = boot.stages() {
+//         stage("the land and the yard") callback { f.land = land.land(e) as ptr }
+//         stage("the scenery") callback { f.scene = scenery.scenery(e) as ptr }
+//     }
+//     done = boot.step(b)            // one a frame; true after the last
+//     share = boot.share(b)          // how far, 0..1
+//
+// A stage's block is a callback: it captures what it needs where it is
+// written (a field's stage its field's number) and runs later, on its frame.
+
+import std.list
+import std.os
+import ae3d.core
+import ae3d.engine
+import ae3d.skypalette
+import ae3d.usable (Usables)
+import farm.game
+import farm.game (Farm)
+import farm.saves
+import farm.driving
+import farm.demos
+import farm.demos (DemoPlan)
+import farm.land
+import farm.debug
+import farm.yard
+import farm.lanes
+import farm.crops
+import farm.rules
+import farm.player
+import farm.controls
+import farm.uses
+import farm.meadow
+import farm.motes
+import farm.dressing
+import farm.scythe
+import farm.harvest
+import farm.sound
+import farm.gamehud
+import farm.screens
+import farm.fieldsigns
+import farm.nature
+import farm.scenery
+import farm.machines
+import farm.life
+import farm.daytime
+import farm.fishing
+import farm.finale
+import farm.avatar
+import ae3d.persist
+import ae3d.viewmodel
+
+// ── The stages ─────────────────────────────────────────────────────────
+
+struct Boot {
+    runs: ptr                  // list of boxed closures, in order
+    next: int                  // the next to run
+}
+
+stages() -> *Boot {
+    b = heap.new(Boot)
+    b.runs = list.list_new()
+    b.next = 0
+    return b
+}
+
+// A stage: its name (what it builds, as the table reads), and its block to
+// run when its turn comes.
+stage(_ctx: ptr, name: string, run: @keep fn) {
+    b = _ctx as *Boot
+    if b == null { return }
+    list.list_add_raw(b.runs, box_closure(run))
+}
+
+// How many stages, and how many have run.
+count(b: *Boot) -> int { return list.list_size(b.runs) }
+done_count(b: *Boot) -> int { return b.next }
+
+// The next stage run: true once every stage has.
+step(b: *Boot) -> bool {
+    if b.next < count(b) {
+        run = unbox_closure(list.list_get_raw(b.runs, b.next))
+        b.next = b.next + 1
+        call(run)
+    }
+    return b.next >= count(b)
+}
+
+// How far, 0 nothing built .. 1 all of it.
+share(b: *Boot) -> float {
+    if count(b) == 0 { return 1.0 }
+    return (b.next as float) / (count(b) as float)
+}
+
+// ── The farm's stages ──────────────────────────────────────────────────
+
+// The farm, built a stage a frame (farm.loading shows how far): the land
+// and yard first, as everything stands on them; a field a stage; the farmer,
+// the machines and the animals last, as they need the fields and each other.
+farm(f: *Farm, e: *Engine) -> *Boot {
+    return stages() {
+        stage("the land and the yard") callback {
+            f.land = land.land(e) as ptr
+            if !debug.skipped("yard") { f.yard = yard.yard(e) as ptr }
+        }
+        stage("the lanes and the trees") callback {
+            if !debug.skipped("lanes") { lanes.lanes(e) }
+            if !debug.skipped("trees") { _n = nature.nature(e) }
+        }
+        stage("the scenery") callback {
+            if !debug.skipped("scenery") { f.scene = scenery.scenery(e) as ptr }
+        }
+        stage("the grass, the motes and the yard's dressing") callback {
+            if !debug.skipped("meadow") && !debug.skipped("lanes") { f.meadow = meadow.meadow(e) as ptr }
+            f.motes = motes.motes(e) as ptr
+            if !debug.skipped("yard") { f.dressing = dressing.dressing(e) as ptr }
+            f.ledger = rules.ledger() as ptr
+            l = f.ledger as *Ledger
+            if debug.all_unlocked() { rules.unlock_all(l) }
+            // AMBERWICK_MONEY=n: a new farm with n dollars in the purse
+            if core.env_int("AMBERWICK_MONEY", 0) > 0 { l.money = core.env_int("AMBERWICK_MONEY", 0) as float }
+            demos.stock(f.plan as *DemoPlan, l)
+        }
+        k = 0
+        while k < fields_built() {
+            i = k
+            stage("a field") callback {
+                l = f.ledger as *Ledger
+                if i == 0 || !debug.skipped("fields") {
+                    fld = crops.field(e, i, rules.golden_odds(l))
+                    list.add_raw(f.fields, fld as ptr)
+                    if i == 0 { f.home = fld as ptr }
+                }
+            }
+            k = k + 1
+        }
+        stage("the day and the farmer") callback {
+            l = f.ledger as *Ledger
+            f.field_at = 0 - 1
+
+            f.day = daytime.daytime(e, f.hour, os.getenv("AMBERWICK_HOUR") != null) as ptr
+            daytime.start_weather(f.day as *Daytime, debug.weather())
+            f.earned_at_dawn = l.earned
+            p = day_palette()
+            skypalette.palette_apply(p, e, f.hour)
+            f.palette = p as ptr
+
+            cam = engine.engine_camera(e)
+            core.camera_set_fov(cam, 70.0)
+            core.camera_set_far(cam, 3000.0)
+            at = debug.env_vec3("AMBERWICK_POS", core.vec3(0.0, 1.7, 18.0))
+            look = debug.env_vec3("AMBERWICK_LOOK", core.vec3(14.0, 2.0, 0.0 - 11.0))
+            flying = core.env_int("AMBERWICK_FLY", 0) != 0 || at.y > land.ground_at(at.x, at.z) + 4.0
+            if flying {
+                engine.engine_set_camera_input(e, true)
+                core.camera_set_position(cam, at)
+                core.camera_look_at(cam, look)
+            } else {
+                f.player = player.player(e, at, look) as ptr
+                f.scythe = scythe.scythe(e) as ptr
+                if core.env_int("AMBERWICK_NO_SCYTHE", 0) != 0 { viewmodel.viewmodel_set_visible((f.scythe as *Scythe).vm as *ViewModel, false) }
+            }
+            f.harvest = harvest.harvest(e) as ptr
+            f.sounds = sound.sounds(e) as ptr
+            f.hud = gamehud.game_hud() as ptr
+
+            // the places to use with E: the trailer, the stall, the bed, the jetty's
+            // end and the bell (farm.uses)
+            us = uses.uses(e)
+            f.uses = us as ptr
+            u = us.u as *Usables
+            f.usables = u as ptr
+            f.sell = us.sell
+            f.shop = us.shop
+            f.bed = us.bed
+            f.fish_use = us.fish
+            f.bell_use = us.bell
+            f.fishing = fishing.fishing(e) as ptr
+            f.avatar = avatar.avatar(e) as ptr
+            f.third = core.env_int("AMBERWICK_THIRD", 0) != 0
+            f.finale = finale.finale(e) as ptr
+            f.signs = fieldsigns.field_signs(e, u, l) as ptr
+        }
+        stage("the machines, the screens and the animals") callback {
+            l = f.ledger as *Ledger
+            u = f.usables as *Usables
+            if rules.owns(l, "tractor") { driving.add_machine(f, e, machines.TRACTOR) }
+            if rules.owns(l, "combine") { driving.add_machine(f, e, machines.COMBINE) }
+            f.screens = screens.screens(e, l) as ptr
+            if !debug.skipped("life") {
+                farmer = null as ptr
+                if f.player != null { farmer = (f.player as *Player).push } else { farmer = core.pusher(0.0, 0.0 - 100.0, 0.0) { pusher_reach(1.0) } as ptr }
+                f.life = life.life(e, u, farmer as *Pusher) as ptr
+                if f.tractor != null { life.watch_machine(f.life as *Life, (f.tractor as *Machine).push as *Pusher) }
+                if f.combine != null { life.watch_machine(f.life as *Life, (f.combine as *Machine).push as *Pusher) }
+            }
+
+            keys = engine.engine_input(e)
+            controls.bind_game(keys)
+
+            f.music = core.env_int("AMBERWICK_MUSIC", 1) != 0
+            f.scripted = core.env_int("AE3D_FRAMES", 0) > 0
+            f.base = persist.baseline(engine.engine_scene(e)) as ptr
+            if core.env_int("AMBERWICK_CONTINUE", 0) != 0 { saves.load_game(f, e) }
+            // the title over the farm, on a run with a keyboard
+            if !f.scripted && core.env_int("AMBERWICK_TITLE", 1) != 0 {
+                screens.open_title(f.screens as *Screens, e, persist.slot_info(saves.SAVE_PATH) != null)
+            }
+            game.settings(f, e)
+            first = (f.plan as *DemoPlan).first
+            if first == "title" { screens.open_title(f.screens as *Screens, e, true) }
+            if first == "pause" { screens.open_pause(f.screens as *Screens, e) }
+        }
+    }
+}
+
+// The valley's day: the original's golden hour is the default look, a low
+// warm sun under a blue sky that goes to peach and gold haze at the horizon.
+day_palette() -> *Palette {
+    return skypalette.palette() {
+        key(6.5) {
+            sun(1.0, 0.70, 0.50, 0.9)
+            tint(0.98, 0.70, 0.60, 0.20)
+            fog(0.92, 0.78, 0.70)
+            fog_range(90.0, 1300.0)
+            look(1.04, 0.98, 0.94, 1.05, 1.0)
+        }
+        key(12.0) {
+            sun(1.0, 0.97, 0.90, 1.0)
+            fog(0.80, 0.86, 0.92)
+            fog_range(200.0, 2000.0)
+            look(1.0, 1.0, 1.0, 1.08, 1.03)
+        }
+        key(16.0) {
+            sun(1.0, 0.82, 0.60, 1.1)
+            tint(1.0, 0.86, 0.62, 0.06)
+            fog(0.93, 0.85, 0.70)
+            fog_range(170.0, 1900.0)
+            look(1.05, 1.0, 0.92, 1.02, 1.03)
+        }
+        key(17.6) {
+            sun(1.0, 0.55, 0.30, 1.1)
+            tint(1.0, 0.60, 0.40, 0.25)
+            fog(0.95, 0.66, 0.48)
+            fog_range(90.0, 1100.0)
+            look(1.08, 0.96, 0.88, 1.1, 1.05)
+        }
+        key(20.0) {
+            sun(0.55, 0.65, 1.0, 1.0)
+            ambient(0.25, 0.30, 0.55, 0.006)
+            fog(0.10, 0.13, 0.22)
+            fog_range(60.0, 700.0)
+            look(0.92, 0.96, 1.08, 0.85, 1.0)
+        }
+    }
+}
+
+fields_built() -> int {
+    if debug.skipped("crops") { return 0 }
+    return rules.field_count()
+}

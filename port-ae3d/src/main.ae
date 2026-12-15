@@ -14,113 +14,39 @@
 // _CONTINUE (the save), _SAVE (save on a scripted run too), _MUSIC.
 
 import std.list
-import std.os
 import ae3d.core
 import ae3d.engine
 import ae3d.input
-import ae3d.behaviour
-import ae3d.platform
 import ae3d.physics
-import ae3d.ribbons
 import ae3d.skypalette
-import ae3d.usable
-import ae3d.usable (Usables)
 import farm.game
 import farm.game (Farm)
+import farm.world
+import farm.boot
+import farm.boot (Boot)
 import farm.onfoot
 import farm.saves
 import farm.livestock
 import farm.news
 import farm.driving
 import farm.demos
-import farm.demos (DemoPlan)
-import farm.land
-import farm.debug
-import farm.yard
-import farm.lanes
-import farm.crops
 import farm.rules
 import farm.player
-import farm.controls
-import farm.uses
-import farm.meadow
-import farm.motes
 import farm.loading
 import farm.loading (Loading)
-import farm.dressing
-import farm.dressing (Dressing)
-import farm.meadow (Meadow)
-import farm.motes (Motes)
-import farm.uses (Uses)
-import farm.scythe
-import farm.harvest
 import farm.sound
 import farm.gamehud
 import farm.screens
 import farm.fieldsigns
-import farm.nature
-import farm.scenery
 import farm.machines
 import farm.life
 import farm.daytime
 import farm.fishing
-import farm.finale
 import farm.minimap
 import farm.minimap (Marks)
-import farm.savegame
-import farm.savegame (SaveWorld)
-import farm.avatar
-import farm.avatar (Avatar)
-import ae3d.persist
-import std.json
-import ae3d.car
-import ae3d.car (Car)
-import ae3d.vehicle
 import ae3d.viewmodel
 
-
 var g_farm: ptr = null
-
-// The valley's day: the original's golden hour is the default look, a low
-// warm sun under a blue sky that goes to peach and gold haze at the horizon.
-day_palette() -> *Palette {
-    return skypalette.palette() {
-        key(6.5) {
-            sun(1.0, 0.70, 0.50, 0.9)
-            tint(0.98, 0.70, 0.60, 0.20)
-            fog(0.92, 0.78, 0.70)
-            fog_range(90.0, 1300.0)
-            look(1.04, 0.98, 0.94, 1.05, 1.0)
-        }
-        key(12.0) {
-            sun(1.0, 0.97, 0.90, 1.0)
-            fog(0.80, 0.86, 0.92)
-            fog_range(200.0, 2000.0)
-            look(1.0, 1.0, 1.0, 1.08, 1.03)
-        }
-        key(16.0) {
-            sun(1.0, 0.82, 0.60, 1.1)
-            tint(1.0, 0.86, 0.62, 0.06)
-            fog(0.93, 0.85, 0.70)
-            fog_range(170.0, 1900.0)
-            look(1.05, 1.0, 0.92, 1.02, 1.03)
-        }
-        key(17.6) {
-            sun(1.0, 0.55, 0.30, 1.1)
-            tint(1.0, 0.60, 0.40, 0.25)
-            fog(0.95, 0.66, 0.48)
-            fog_range(90.0, 1100.0)
-            look(1.08, 0.96, 0.88, 1.1, 1.05)
-        }
-        key(20.0) {
-            sun(0.55, 0.65, 1.0, 1.0)
-            ambient(0.25, 0.30, 0.55, 0.006)
-            fog(0.10, 0.13, 0.22)
-            fog_range(60.0, 700.0)
-            look(0.92, 0.96, 1.08, 0.85, 1.0)
-        }
-    }
-}
 
 start(state: ptr, go: *GameObject) {
     e = engine.of(go)
@@ -128,128 +54,7 @@ start(state: ptr, go: *GameObject) {
     f.engine = e as ptr
     f.fields = list.new()
     f.loading = loading.loading() as ptr
-    f.load_stage = 0
-}
-
-// How many frames the farm takes to build: the land and the yard, the lanes
-// and trees, the scenery, the grass and the yard's dressing, a field a frame,
-// the day and the farmer, then the machines and the animals.
-load_stages() -> int { return 6 + fields_built() }
-
-fields_built() -> int {
-    if debug.skipped("crops") { return 0 }
-    return rules.field_count()
-}
-
-// The next part of the farm built (one a frame, behind the loading screen,
-// farm.loading); true once it is all there.
-load_step(f: *Farm, e: *Engine) -> bool {
-    st = f.load_stage
-    f.load_stage = st + 1
-    nf = fields_built()
-    if st == 0 {
-        f.land = land.land(e) as ptr
-        if !debug.skipped("yard") { f.yard = yard.yard(e) as ptr }
-    } else if st == 1 {
-        if !debug.skipped("lanes") { lanes.lanes(e) }
-        if !debug.skipped("trees") { _n = nature.nature(e) }
-    } else if st == 2 {
-        if !debug.skipped("scenery") { f.scene = scenery.scenery(e) as ptr }
-    } else if st == 3 {
-        if !debug.skipped("meadow") && !debug.skipped("lanes") { f.meadow = meadow.meadow(e) as ptr }
-        f.motes = motes.motes(e) as ptr
-        if !debug.skipped("yard") { f.dressing = dressing.dressing(e) as ptr }
-        f.ledger = rules.ledger() as ptr
-        l = f.ledger as *Ledger
-        if debug.all_unlocked() { rules.unlock_all(l) }
-        // AMBERWICK_MONEY=n: a new farm with n dollars in the purse
-        if core.env_int("AMBERWICK_MONEY", 0) > 0 { l.money = core.env_int("AMBERWICK_MONEY", 0) as float }
-        demos.stock(f.plan as *DemoPlan, l)
-    } else if st < 4 + nf {
-        l = f.ledger as *Ledger
-        i = st - 4
-        if i == 0 || !debug.skipped("fields") {
-            fld = crops.field(e, i, rules.golden_odds(l))
-            list.add_raw(f.fields, fld as ptr)
-            if i == 0 { f.home = fld as ptr }
-        }
-    } else if st == 4 + nf {
-        l = f.ledger as *Ledger
-        f.field_at = 0 - 1
-
-        f.day = daytime.daytime(e, f.hour, os.getenv("AMBERWICK_HOUR") != null) as ptr
-        daytime.start_weather(f.day as *Daytime, debug.weather())
-        f.earned_at_dawn = l.earned
-        p = day_palette()
-        skypalette.palette_apply(p, e, f.hour)
-        f.palette = p as ptr
-
-        cam = engine.engine_camera(e)
-        core.camera_set_fov(cam, 70.0)
-        core.camera_set_far(cam, 3000.0)
-        at = debug.env_vec3("AMBERWICK_POS", core.vec3(0.0, 1.7, 18.0))
-        look = debug.env_vec3("AMBERWICK_LOOK", core.vec3(14.0, 2.0, 0.0 - 11.0))
-        flying = core.env_int("AMBERWICK_FLY", 0) != 0 || at.y > land.ground_at(at.x, at.z) + 4.0
-        if flying {
-            engine.engine_set_camera_input(e, true)
-            core.camera_set_position(cam, at)
-            core.camera_look_at(cam, look)
-        } else {
-            f.player = player.player(e, at, look) as ptr
-            f.scythe = scythe.scythe(e) as ptr
-            if core.env_int("AMBERWICK_NO_SCYTHE", 0) != 0 { viewmodel.viewmodel_set_visible((f.scythe as *Scythe).vm as *ViewModel, false) }
-        }
-        f.harvest = harvest.harvest(e) as ptr
-        f.sounds = sound.sounds(e) as ptr
-        f.hud = gamehud.game_hud() as ptr
-
-        // the places to use with E: the trailer, the stall, the bed, the jetty's
-        // end and the bell (farm.uses)
-        us = uses.uses(e)
-        f.uses = us as ptr
-        u = us.u as *Usables
-        f.usables = u as ptr
-        f.sell = us.sell
-        f.shop = us.shop
-        f.bed = us.bed
-        f.fish_use = us.fish
-        f.bell_use = us.bell
-        f.fishing = fishing.fishing(e) as ptr
-        f.avatar = avatar.avatar(e) as ptr
-        f.third = core.env_int("AMBERWICK_THIRD", 0) != 0
-        f.finale = finale.finale(e) as ptr
-        f.signs = fieldsigns.field_signs(e, u, l) as ptr
-    } else {
-        l = f.ledger as *Ledger
-        u = f.usables as *Usables
-        if rules.owns(l, "tractor") { driving.add_machine(f, e, machines.TRACTOR) }
-        if rules.owns(l, "combine") { driving.add_machine(f, e, machines.COMBINE) }
-        f.screens = screens.screens(e, l) as ptr
-        if !debug.skipped("life") {
-            farmer = null as ptr
-            if f.player != null { farmer = (f.player as *Player).push } else { farmer = core.pusher(0.0, 0.0 - 100.0, 0.0) { pusher_reach(1.0) } as ptr }
-            f.life = life.life(e, u, farmer as *Pusher) as ptr
-            if f.tractor != null { life.watch_machine(f.life as *Life, (f.tractor as *Machine).push as *Pusher) }
-            if f.combine != null { life.watch_machine(f.life as *Life, (f.combine as *Machine).push as *Pusher) }
-        }
-
-        keys = engine.engine_input(e)
-        controls.bind_game(keys)
-
-        f.music = core.env_int("AMBERWICK_MUSIC", 1) != 0
-        f.scripted = core.env_int("AE3D_FRAMES", 0) > 0
-        f.base = persist.baseline(engine.engine_scene(e)) as ptr
-        if core.env_int("AMBERWICK_CONTINUE", 0) != 0 { saves.load_game(f, e) }
-        // the title over the farm, on a run with a keyboard
-        if !f.scripted && core.env_int("AMBERWICK_TITLE", 1) != 0 {
-            screens.open_title(f.screens as *Screens, e, persist.slot_info(saves.SAVE_PATH) != null)
-        }
-        game.settings(f, e)
-        first = (f.plan as *DemoPlan).first
-        if first == "title" { screens.open_title(f.screens as *Screens, e, true) }
-        if first == "pause" { screens.open_pause(f.screens as *Screens, e) }
-    }
-    return f.load_stage >= load_stages()
+    f.boot = boot.farm(f, e) as ptr
 }
 
 // What the minimap marks this frame.
@@ -280,33 +85,46 @@ marks(f: *Farm) -> Marks {
     return m
 }
 
-behaviour_place(o: *GameObject, at: Vec3) {
-    behaviour.object_set_position(o, at)
-}
-
 update(state: ptr, go: *GameObject, delta: float) {
     e = engine.of(go)
     f = g_farm as *Farm
     // a part of the farm a frame, behind the loading screen, until it is all there
     if !f.loaded {
-        f.loaded = load_step(f, e)
-        loading.draw(f.loading as *Loading, e, (f.load_stage as float) / (load_stages() as float), delta)
+        b = f.boot as *Boot
+        f.loaded = boot.step(b)
+        loading.draw(f.loading as *Loading, e, boot.share(b), delta)
         return
     }
     if f.palette == null { return }
     f.time = f.time + delta
-    ribbons.ribbons_advance(delta)
-    d = f.day as *Daytime
-    eye_now = engine.engine_camera(e).position
-    hip = core.v3_add(eye_now, core.vec3(0.3, 0.0 - 0.8, 0.0))
-    daytime.update(d, e, delta, hip, eye_now)
-    f.hour = d.hour
-    skypalette.palette_apply(f.palette as *Palette, e, f.hour)
+    world.sky(f, e, delta)
+    level_was = (f.ledger as *Ledger).level
+    menu_open = menus(f, e, delta)
+    world.frame(f, e, delta)
+
+    game.prompt_clear(f)
+    driving.machines_frame(f, delta)
+    if f.driving != null {
+        driving.in_cab(f, e, delta, menu_open)
+    } else if f.player != null {
+        onfoot.frame(f, e, delta, menu_open)
+    } else {
+        fieldsigns.draw(f.signs as *FieldSigns, e, engine.engine_camera(e).position)
+    }
+    if f.life != null { livestock.live(f, e, delta) }
+    onfoot.rod(f, e, delta, menu_open)
+    news.frame(f, delta, level_was)
+    hud(f, e, delta, menu_open)
+}
+
+// The menus' frame: what was chosen in them (a row bought, a skill
+// learnt, continue, save, quit, the settings), the keys that open or
+// toggle things (M, P, Escape), and the save every half minute. True while
+// a menu is open.
+menus(f: *Farm, e: *Engine, delta: float) -> bool {
     l = f.ledger as *Ledger
-    h = f.harvest as *Harvest
     s = f.sounds as *Sounds
     keys = engine.engine_input(e)
-    level_was = l.level
     sc = f.screens as *Screens
     screens.update(sc, e)
     if sc.bought >= 0 { news.bought(f, sc.bought) }
@@ -341,81 +159,16 @@ update(state: ptr, go: *GameObject, delta: float) {
         f.save_clock = 0.0
         _saved = saves.save_game(f, e)
     }
-    finale.update(f.finale as *Finale, delta, f.won, f.hour)
-    fz = f.finale as *Finale
-    if fz.up_near { sound.whistle(s, 1.0, 0.9 + 0.2 * core.sin_of(f.time * 3.7) * core.sin_of(f.time * 3.7)) }
-    if fz.burst_near { sound.bang(s, 1.0) }
-    if fz.up_far { sound.whistle(s, 0.15, 1.0) }
-    if fz.burst_far { sound.bang(s, 0.25) }
-    if f.dressing != null {
-        // the gates open for the farmer on foot, or for the machine he drives
-        who = engine.engine_camera(e).position
-        if f.driving != null { who = machines.position(f.driving as *Machine) } else if f.player != null { who = player.feet(f.player as *Player) }
-        if f.life != null { dressing.coop_door(f.dressing as *Dressing, life.coop_open(f.life as *Life)) }
-        if f.life != null && core.env_int("AMBERWICK_COOP_LOG", 0) != 0 && ((f.time * 0.5) as int) != (((f.time - delta) * 0.5) as int) {
-            println("coop t=${f.time} hour ${f.hour} in ${life.hens_in(f.life as *Life)} door ${dressing.door_lift(f.dressing as *Dressing)}")
-        }
-        dressing.update(f.dressing as *Dressing, e, delta, l, who, (f.day as *Daytime).rain)
-    }
-    // the dust and pollen round him: by good daylight, not in rain, not on Low
-    near = engine.engine_camera(e).position
-    if f.driving != null { near = machines.position(f.driving as *Machine) } else if f.player != null { near = player.feet(f.player as *Player) }
-    sun_up = core.sin_of(3.14159265 * (d.hour - 6.0) / 12.0)
-    if sun_up < 0.0 { sun_up = 0.0 }
-    motes.update(f.motes as *Motes, near, 1.0 - d.night, sun_up, daytime.raining(d), game.is_low(f))
-    uses.refresh(f.uses as *Uses, l, fishing.active(f.fishing as *Fishing))
-    if l.grow_days > 0.0 { l.grow_days = l.grow_days - delta / 1020.0 }
-    if input.pressed(keys, "daylook") { daytime.next_look(d) }
-    raining = daytime.raining(d)
-    harvest.grow(h, f.fields, delta, raining, rules.grow_mul(l), rules.golden_odds(l))
-    indoors = false
-    if f.player != null {
-        pf = player.feet(f.player as *Player)
-        indoors = pf.x < 0.0 - 12.0 && pf.x > 0.0 - 24.0 && pf.z > 0.0 - 16.5 && pf.z < 0.0 - 7.5
-    }
-    sound.rain(s, d.rain, indoors)
-    if d.thunder { sound.thunder(s) }
-    if d.day_turned { news.new_day(f) }
-    if d.woke {
-        harvest.grow_all(h, f.fields, rules.golden_odds(l))
-        news.report(f)
-    }
-    if d.shower_ended { gamehud.say(f.hud as *GameHud, "A rainbow!") }
-    gamehud.time(f.hud as *GameHud, "Day ${l.day}  ${daytime.clock_text(d)}")
-    gamehud.fade(f.hud as *GameHud, d.fade)
-    gust = 0.35 + 0.25 * core.sin_of(f.time * 0.13)
-    sound.wind(s, gust)
-    walk_speed = 0.0
-    if f.player != null && f.driving == null { walk_speed = (f.player as *Player).speed }
-    sound.country(s, delta, walk_speed, d.night, daytime.raining(d), f.time)
-    if f.life != null && (daytime.night(d) != f.was_night || f.time < 0.1) {
-        f.was_night = daytime.night(d)
-        life.evening(f.life as *Life, f.was_night)
-    }
-    if f.scene != null { scenery.update(f.scene as *Scenery, delta, 0.6, 0.0 - 0.8, gust) }
+    return menu_open
+}
 
-    game.prompt_clear(f)
-    driving.machines_frame(f, delta)
-    if f.driving != null {
-        driving.in_cab(f, e, delta, menu_open)
-    } else if f.player != null {
-        onfoot.frame(f, e, delta, menu_open)
-    } else {
-        fieldsigns.draw(f.signs as *FieldSigns, e, engine.engine_camera(e).position)
-    }
-    if f.life != null { livestock.live(f, e, delta) }
-    onfoot.rod(f, e, delta, menu_open)
+// The HUD drawn: the offer (withdrawn under a menu or the rod), the clock
+// (with the frame rate if asked), the panels, the rod's line, the minimap.
+hud(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
+    l = f.ledger as *Ledger
+    d = f.day as *Daytime
+    sc = f.screens as *Screens
     fi = f.fishing as *Fishing
-    buying = demos.buying(f.plan as *DemoPlan, f.time)
-    if buying != "" && !f.won {
-        row = rules.shop_row(buying)
-        if rules.buy(l, row) == "" { news.bought(f, row) }
-    }
-    news.miller(f)
-    news.tutorial(f, delta)
-    news.progress(f, level_was)
-    news.next_goal(f)
-    news.coins(f, delta)
     if menu_open || fishing.active(fi) { game.withdraw(f) }
     if screens.show_fps(sc) { gamehud.time(f.hud as *GameHud, "Day ${l.day}  ${daytime.clock_text(d)}  ${(engine.engine_fps(e) + 0.5) as int} fps") }
     pr = game.offer(f)
@@ -454,8 +207,8 @@ main() {
     if core.env_int("AMBERWICK_FRUSTUM", 1) == 0 { core.set_frustum_culling(false) }
     engine.engine_set_shadow_distance(e, core.env_float("AMBERWICK_SHADOW_DISTANCE", 160.0))
     engine.engine_set_camera_input(e, false)
-    game = engine.object(e, "Farm", null)
-    engine.script(game, "farm", null, start, update)
+    holder = engine.object(e, "Farm", null)
+    engine.script(holder, "farm", null, start, update)
     engine.engine_run(e)
     if !f.scripted && f.loaded { _saved = saves.save_game(f, e) }
     if f.palette != null { skypalette.palette_free(f.palette as *Palette) }

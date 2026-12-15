@@ -484,6 +484,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_quality (6) | farm.harvest, farm.dressing, farm.motes, headless | Low's half of the bits, no chimney smoke, no motes |
 | test_sounds (16) | farm.sound over ae3d.synth, rendered offline; farm.life's call gaps | loudness with distance; each new voice sounds, ends when it should, fainter far off; the reel stops with the combine; the village's fireworks fainter; the calls' least gaps |
 | test_loading (5) | farm.loading, alone | the flavour line by how far the build has got |
+| test_demos (10) | farm.demos, alone | the chosen demo's block fills the plan and no other's; the player's input where the demo says nothing |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound
@@ -504,6 +505,33 @@ went from waiting to sleeping).
 
 The fixed places to use moved out of main.ae into farm.uses for this; the
 machines' prompts stay with the machines in main.ae.
+
+## The frame, by module (2026-12-15)
+
+main.ae was 1,460 lines; it is now the engine's setup, the frame's order
+and the menus' and HUD's frames (about 215 lines). The frame, as update()
+reads:
+
+| Step | Module | What |
+|---|---|---|
+| loading | farm.boot | the farm built a stage a frame, a table of `stage("...") callback { }` blocks; farm.loading draws how far |
+| sky | farm.world | the clock, the sky's palette, the weather |
+| menus | main.ae | what was chosen in the screens, M/P/Escape, the save every 30 s |
+| world | farm.world | fireworks heard, the yard's gates and coop door, motes, regrowth, rain and country sounds, evening for the hens, the scenery |
+| the farmer | farm.driving / farm.onfoot | in a cab (driving, unloading, the cameras) or on foot (swing, gather, pick, use with E, third person, the field chip) |
+| animals | farm.livestock | the animals' frame as the farm runs it (farm.life does the animals) |
+| rod | farm.onfoot | casting and striking at the jetty |
+| news | farm.news | sales and coins, buying, the bell, the day, the miller, the tutorial, goals |
+| HUD | main.ae | the offer, the clock, the panels, the minimap |
+
+farm.game holds the Farm record they share, the settings, where the farmer
+is, and the HUD's offer, said as a block where it is decided
+(`game.offer(f) { keycap("E") action("Pick the pumpkin") worth("+$9") }`).
+farm.demos is AMBERWICK_DEMO's table, each demo a block of what it takes
+over and when; farm.saves writes and reads the slot. The split was checked
+frame by frame: fifteen demo and start frames are identical to the pixel to
+the ones before it, and a save made after demo 2's sale continues with its
+$337.
 
 ## Next
 

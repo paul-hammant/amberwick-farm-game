@@ -62,7 +62,7 @@ struct Farm {
     meadow: ptr         // *Meadow: the short grass near the farmer, or null
     motes: ptr          // *Motes: the dust and pollen in the air round him
     loading: ptr        // *Loading: the screen while the farm is built
-    load_stage: int     // the next part to build (load_step)
+    boot: ptr           // *Boot: the stages it is built in (farm.boot)
     loaded: bool        // all built: the game runs
     dressing: ptr       // *Dressing: the gates, laundry, smoke and vane, or null
     tractor: ptr        // *Machine, once bought

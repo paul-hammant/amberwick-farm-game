@@ -6,6 +6,8 @@
 
 import ae3d.core
 import farm.game (Farm)
+import farm.demos
+import farm.demos (DemoPlan)
 import farm.driving
 import farm.rules
 import farm.player
@@ -221,4 +223,21 @@ coins(f: *Farm, delta: float) {
             f.coin_wait = 0.06
         }
     }
+}
+
+// The news a frame on: a demo's purchase, the miller, the tutorial, goals,
+// milestones and levels (`level_was` the level before this frame), the
+// next goal's chip, the coins of a sale.
+frame(f: *Farm, delta: float, level_was: int) {
+    l = f.ledger as *Ledger
+    buying = demos.buying(f.plan as *DemoPlan, f.time)
+    if buying != "" && !f.won {
+        row = rules.shop_row(buying)
+        if rules.buy(l, row) == "" { bought(f, row) }
+    }
+    miller(f)
+    tutorial(f, delta)
+    progress(f, level_was)
+    next_goal(f)
+    coins(f, delta)
 }
