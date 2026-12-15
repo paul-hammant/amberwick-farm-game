@@ -404,8 +404,12 @@ missing.
     `AMBERWICK_ALL` for the debug start). Pacing follows the original's
     prices; it has not been timed by hand.
 11. Look: done at golden hour (low sun, long soft shadows, warm haze, voxel
-    style with colour variation per box). Partial: no contact-line darkening
-    under props.
+    style with colour variation per box). Contact darkening where props and
+    animals meet the ground: the engine's own screen-space occlusion (radius
+    0.6 m, strength 1.3; a bale's foot goes from 126 to 87 of 255), where the
+    original hand-laid dark pads under each prop. A longer radius greyed the
+    cows' flat sides with grain, so it is short. Off on Low (the engine's
+    preset); `AMBERWICK_SSAO=0` leaves it out.
 12. Sound: done (all synthesised: wind, birdsong, crickets, footsteps,
     swoosh, crunch, gather pops, pour, coins, chimes, the diesel, clucks,
     moos, a bark, caws, rain, thunder, a calm music loop on M; since: the
