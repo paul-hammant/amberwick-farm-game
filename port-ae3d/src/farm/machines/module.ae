@@ -85,7 +85,27 @@ struct Machine {
     straw_z: float
     driven: bool
     seen_cut: int              // plants cut this frame
+    push: ptr                  // *Pusher, on the chassis: the crop bends from it, the animals flee it
 }
+
+// How far round it the animals step out of its way (the original's dodge):
+// the tractor 4.2 m while it cuts (driven and going, as cut() needs), the
+// combine 4.5 m while it moves at all; 0 otherwise.
+const DODGE_TRACTOR = 4.2
+const DODGE_COMBINE = 4.5
+
+dodge_reach(kind: int, driven: bool, speed: float) -> float {
+    sp = speed
+    if sp < 0.0 { sp = 0.0 - sp }
+    if kind == COMBINE {
+        if sp > 0.05 { return DODGE_COMBINE }
+        return 0.0
+    }
+    if driven && sp >= 0.3 { return DODGE_TRACTOR }
+    return 0.0
+}
+
+reach_now(m: *Machine) -> float { return dodge_reach(m.kind, m.driven, speed(m)) }
 
 const STRAW_ROWS = 24
 
@@ -293,12 +313,12 @@ machine(e: *Engine, kind: int, at: Vec3, yaw: float) -> *Machine {
     m.marker = pm as ptr
     reach = 2.4
     if kind == COMBINE { reach = 3.6 }
-    _p = core.pusher(at.x, y, at.z) {
+    m.push = core.pusher(at.x, y, at.z) {
         pusher_reach(reach)
         pusher_strength(1.0)
         pusher_recover(2.0)
         pusher_follow(behaviour.object_transform(o), 0.0)
-    }
+    } as ptr
     if kind == COMBINE {
         // the straw rows: a ribbon a run of cutting, laid at the chute
         m.straw = list.list_new()

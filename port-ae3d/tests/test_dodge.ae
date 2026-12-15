@@ -1,0 +1,106 @@
+// Animals out of a working machine's way, at the seam between farm.machines
+// (how far round it, from what it is doing) and farm.life (who is pushed out
+// and who flees, through ae3d.creatures' threats). No engine: six small
+// flocks stand in for the farm's kinds, and a pusher for the machine.
+
+import std.spec
+import std.list
+import ae3d.core
+import ae3d.loader
+import ae3d.creatures
+import ae3d.core (Pusher, Vec3)
+import ae3d.creatures (Flock, CreatureThreat)
+import farm.life
+import farm.life (Life)
+import farm.machines
+
+extern sqrt(x: float) -> float
+
+flock3() -> ptr { return creatures.herd(loader.cube(0.5), 3) as ptr }
+
+// A Life with its six kinds of animal, three of each, all at x = 1, 3 and 9
+// on the line z = 0 (the machine will be at the origin).
+small_life() -> *Life {
+    w = heap.new(Life)
+    w.hens = flock3()
+    w.cows = flock3()
+    w.dog = flock3()
+    w.sheep = flock3()
+    w.horses = flock3()
+    w.rabbits = flock3()
+    w.dodge_push = list.list_new()
+    w.dodge_threats = list.list_new()
+    k = 0
+    while k < life.DODGERS {
+        f = life.dodger(w, k)
+        creatures.set_position(f, 0, core.vec3(1.0, 0.0, 0.0))
+        creatures.set_position(f, 1, core.vec3(3.0, 0.0, 0.0))
+        creatures.set_position(f, 2, core.vec3(9.0, 0.0, 0.0))
+        k = k + 1
+    }
+    return w
+}
+
+// How far from the machine animal i of kind k stands.
+off(w: *Life, k: int, i: int) -> float {
+    p = creatures.position(life.dodger(w, k), i)
+    return sqrt(p.x * p.x + p.z * p.z)
+}
+
+threat(w: *Life, k: int) -> *CreatureThreat {
+    return list.list_get_raw(list.list_get_raw(w.dodge_threats, 0), k) as *CreatureThreat
+}
+
+reach(fw: @keep ptr) {
+    spec.describe(fw, "how far round a machine") {
+        spec.it("the tractor, driven and cutting: 4.2 m") callback { spec.assert_near(machines.dodge_reach(machines.TRACTOR, true, 3.0), 4.2, 0.0001) }
+        spec.it("backing up counts") callback { spec.assert_near(machines.dodge_reach(machines.TRACTOR, true, 0.0 - 2.0), 4.2, 0.0001) }
+        spec.it("the tractor creeping, under the cutter's 0.3 m/s: none") callback { spec.assert_near(machines.dodge_reach(machines.TRACTOR, true, 0.2), 0.0, 0.0001) }
+        spec.it("the tractor rolling with nobody in it: none") callback { spec.assert_near(machines.dodge_reach(machines.TRACTOR, false, 3.0), 0.0, 0.0001) }
+        spec.it("the combine, moving at all: 4.5 m") callback { spec.assert_near(machines.dodge_reach(machines.COMBINE, true, 0.1), 4.5, 0.0001) }
+        spec.it("the combine standing: none") callback { spec.assert_near(machines.dodge_reach(machines.COMBINE, true, 0.0), 0.0, 0.0001) }
+    }
+}
+
+out_of_the_way(fw: @keep ptr) {
+    spec.describe(fw, "the animals round a working machine") {
+        w = small_life()
+        push = core.pusher(0.0, 0.0, 0.0) { pusher_reach(2.4) }
+        life.watch_machine(w, push)
+        life.watch_machine(w, push)
+        spec.it("a machine is watched once") callback { spec.assert_eq(list.list_size(w.dodge_push), 1) }
+        spec.it("standing, it frightens nobody") callback { spec.assert_near(threat(w, life.DODGE_HENS).radius, 0.0, 0.0001) }
+        life.dodge(w, push, 4.2)
+        spec.it("a hen 1 m off is pushed 0.6 of the way out") callback { spec.assert_near(off(w, life.DODGE_HENS, 0), 1.0 + 3.2 * 0.6, 0.0001) }
+        spec.it("a cow half the way") callback { spec.assert_near(off(w, life.DODGE_COWS, 0), 1.0 + 3.2 * 0.5, 0.0001) }
+        spec.it("the dog all the way, and 0.4 m more") callback {
+            spec.assert_near(off(w, life.DODGE_DOG, 0), 4.6, 0.0001)
+            spec.assert_near(off(w, life.DODGE_DOG, 1), 4.6, 0.0001)
+        }
+        spec.it("pushed straight away from it") callback {
+            p = creatures.position(life.dodger(w, life.DODGE_SHEEP), 0)
+            spec.assert_near(p.z, 0.0, 0.0001)
+            spec.assert_true(p.x > 1.0)
+        }
+        spec.it("one outside the reach is left alone") callback { spec.assert_near(off(w, life.DODGE_HENS, 2), 9.0, 0.0001) }
+        spec.it("hens flee it to 3 m past its reach") callback { spec.assert_near(threat(w, life.DODGE_HENS).radius, 7.2, 0.0001) }
+        spec.it("rabbits to 8 m past") callback { spec.assert_near(threat(w, life.DODGE_RABBITS).radius, 12.2, 0.0001) }
+        life.dodge(w, push, 0.0)
+        spec.it("stopped, nobody flees it") callback {
+            spec.assert_near(threat(w, life.DODGE_HENS).radius, 0.0, 0.0001)
+            spec.assert_near(threat(w, life.DODGE_RABBITS).radius, 0.0, 0.0001)
+        }
+        other = core.pusher(50.0, 0.0, 0.0) { pusher_reach(2.4) }
+        before = off(w, life.DODGE_HORSES, 0)
+        life.dodge(w, other, 60.0)
+        spec.it("a machine never watched moves nobody") callback { spec.assert_near(off(w, life.DODGE_HORSES, 0), before, 0.0001) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("animals out of a machine's way (farm.machines, farm.life)")
+    reach(fw)
+    out_of_the_way(fw)
+    return spec.run_summary(fw)
+}

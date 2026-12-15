@@ -357,8 +357,11 @@ missing.
    reel, header, tank, straw rows and unloading arm; the Big Harvest bell).
    Since done: the swoosh behind the blade (the original's warm additive
    streak, held in the hand so it turns with the blade), gold and brighter
-   with the Golden Scythe. Partial: animals do not step out of a machine's
-   way (they are not cut either).
+   with the Golden Scythe; animals step out of a working machine's way (the
+   tractor 4.2 m while it cuts, the combine 4.5 m while it moves, not on
+   Low): pushed out at once, the dog set just outside, then fleeing the
+   machine's pusher through ae3d.creatures. `AMBERWICK_DODGE_LOG=1` prints
+   the nearest hen and the dog. Animals are not cut.
 6. Cameras and controls: done (five views, V switches; mouse look with and
    without the lock; every key in the brief; prompt pills with the key, the
    action and the price; the camera choice is saved).
@@ -432,6 +435,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_signs (9) | farm.fieldsigns over ae3d.usable, headless | which sign is in focus from where, the 0.6 s hold, a bought field's sign gone |
 | test_dressing (8) | farm.dressing, headless | which gates open: the yard's within 9 m, a field's when bought |
 | test_scythe (17) | farm.scythe over ae3d.viewmodel, headless | the swoosh: hidden at rest, shown through the stroke, faded after; brightest at the blade; gold and brighter with the Golden Scythe |
+| test_dodge (17) | farm.machines + farm.life over ae3d.creatures, no engine | each machine's reach from what it is doing; who is pushed out how far; how far each kind flees; nothing fled once it stops |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound
@@ -441,7 +445,9 @@ hold, a longer reach and a sign left standing; the uses with eight faults
 rod's switches, which, the bed's hour); the rule suites with the bigger
 sack's capacity changed; the gates with a longer reach, a field gate always
 open and the field index off by one; the swoosh with the gold ignored, left
-showing when the scythe is put away, and never fading.
+showing when the scythe is put away, and never fading. The dodge with the
+cows shoved like hens, the dog left inside, the tractor's driver ignored and
+the flee never switched off.
 
 The fixed places to use moved out of main.ae into farm.uses for this; the
 machines' prompts stay with the machines in main.ae.

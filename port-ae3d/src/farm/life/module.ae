@@ -18,6 +18,10 @@
 //   scares them off, and the Scarecrow keeps every flock away.
 // - Butterflies over the field edges, rabbits at them that bolt, a flock
 //   of birds crossing high, fish jumping in the pond.
+// - Out of a working machine's way (the original's dodge): the tractor while
+//   it cuts, the combine while it moves. An animal inside its reach is pushed
+//   out at once (the dog put just outside it) and then flees the machine's
+//   pusher until it is clear. Crows, bees and fish do not.
 // - Beehives (bought): three skeps by the sunflowers, bees between them and
 //   the flowers, honey filling to six jars (faster while the sunflowers
 //   stand, slower in rain); E takes it.
@@ -25,6 +29,7 @@
 import std.list
 import std.string
 import ae3d.core
+import ae3d.core (Pusher)
 import ae3d.engine
 import ae3d.loader
 import ae3d.behaviour
@@ -186,6 +191,145 @@ struct Life {
     crows_off: bool            // a flock was scared off
     scared_away: bool          // the scarecrow turned one away
     jumped: bool               // a fish jumped
+    // the machines animals step out of the way of
+    dodge_push: ptr            // list of *Pusher, one a machine
+    dodge_threats: ptr         // list of lists of *CreatureThreat, the same order
+}
+
+// Out of a machine's way: each kind, its flock's place in DODGERS, how much
+// further than the machine's reach it flees, how hard, and how much of the
+// way inside the reach it is pushed out at once (the original's numbers:
+// hens 0.6, cows 0.5, sheep 0.6; horses move their grazing ground, here a
+// shove of 0.4; rabbits bolt 8 m).
+const DODGE_HENS = 0
+const DODGE_COWS = 1
+const DODGE_DOG = 2
+const DODGE_SHEEP = 3
+const DODGE_HORSES = 4
+const DODGE_RABBITS = 5
+const DODGERS = 6
+
+dodger(w: *Life, k: int) -> *Flock {
+    match k {
+        DODGE_HENS -> { return w.hens as *Flock }
+        DODGE_COWS -> { return w.cows as *Flock }
+        DODGE_DOG -> { return w.dog as *Flock }
+        DODGE_SHEEP -> { return w.sheep as *Flock }
+        DODGE_HORSES -> { return w.horses as *Flock }
+        _ -> { return w.rabbits as *Flock }
+    }
+}
+
+dodge_further(k: int) -> float {
+    match k {
+        DODGE_HENS -> { return 3.0 }
+        DODGE_COWS -> { return 4.0 }
+        DODGE_RABBITS -> { return 8.0 }
+        _ -> { return 4.0 }
+    }
+}
+
+dodge_weight(k: int) -> float {
+    match k {
+        DODGE_HENS -> { return 4.0 }
+        DODGE_RABBITS -> { return 5.0 }
+        DODGE_HORSES -> { return 2.5 }
+        _ -> { return 3.5 }
+    }
+}
+
+dodge_shove(k: int) -> float {
+    match k {
+        DODGE_COWS -> { return 0.5 }
+        DODGE_HORSES -> { return 0.4 }
+        _ -> { return 0.6 }
+    }
+}
+
+// A machine's pusher for the animals to watch; nothing fled until dodge()
+// gives it a reach.
+watch_machine(w: *Life, push: @keep *Pusher) {
+    k = 0
+    while k < list.list_size(w.dodge_push) {
+        if list.list_get_raw(w.dodge_push, k) == push as ptr { return }
+        k = k + 1
+    }
+    threats = list.list_new()
+    k = 0
+    while k < DODGERS {
+        list.list_add_raw(threats, creatures.flee_pusher(dodger(w, k) as ptr, push, 0.0, dodge_weight(k)) as ptr)
+        k = k + 1
+    }
+    list.list_add_raw(w.dodge_push, push as ptr)
+    list.list_add_raw(w.dodge_threats, threats)
+}
+
+// This frame's reach of the machine with `push` (0: none, nothing flees it):
+// whoever is inside is pushed out, and every kind flees it out to its own
+// distance past the reach.
+dodge(w: *Life, push: *Pusher, reach: float) {
+    k = 0
+    found = 0 - 1
+    while k < list.list_size(w.dodge_push) {
+        if list.list_get_raw(w.dodge_push, k) == push as ptr { found = k }
+        k = k + 1
+    }
+    if found < 0 { return }
+    threats = list.list_get_raw(w.dodge_threats, found)
+    x = core.pusher_x(push)
+    z = core.pusher_z(push)
+    // AMBERWICK_DODGE_LOG=1: the nearest hen and the dog, twice a second
+    if core.env_int("AMBERWICK_DODGE_LOG", 0) != 0 && ((w.clock * 2.0) as int) != (((w.clock - 0.0167) * 2.0) as int) {
+        println("dodge t=${w.clock} machine ${x},${z} reach ${reach} hen ${nearest(w.hens as *Flock, x, z)} dog ${nearest(w.dog as *Flock, x, z)}")
+    }
+    k = 0
+    while k < DODGERS {
+        t = list.list_get_raw(threats, k) as *CreatureThreat
+        if reach > 0.0 {
+            creatures.threat_set(t, reach + dodge_further(k), dodge_weight(k))
+            shove_out(dodger(w, k), x, z, reach, k == DODGE_DOG, dodge_shove(k))
+        } else {
+            creatures.threat_set(t, 0.0, dodge_weight(k))
+        }
+        k = k + 1
+    }
+}
+
+nearest(f: *Flock, x: float, z: float) -> float {
+    best = 99999.0
+    i = 0
+    while i < f.n {
+        p = creatures.position(f, i)
+        d = sqrt((p.x - x) * (p.x - x) + (p.z - z) * (p.z - z))
+        if d < best { best = d }
+        i = i + 1
+    }
+    return best
+}
+
+// Every one of flock `f` inside `reach` of (x, z) pushed `share` of the way
+// out of it, or (`whole`) to 0.4 m past it.
+shove_out(f: *Flock, x: float, z: float, reach: float, whole: bool, share: float) {
+    i = 0
+    while i < f.n {
+        p = creatures.position(f, i)
+        dx = p.x - x
+        dz = p.z - z
+        d = sqrt(dx * dx + dz * dz)
+        if d < reach {
+            if d < 0.001 {
+                dx = 1.0
+                dz = 0.0
+                d = 1.0
+            }
+            by = (reach - d) * share
+            if whole { by = reach + 0.4 - d }
+            nx = p.x + dx / d * by
+            nz = p.z + dz / d * by
+            creatures.set_position(f, i, core.vec3(nx, land.ground_at(nx, nz) + (p.y - land.ground_at(p.x, p.z)), nz))
+        }
+        i = i + 1
+    }
 }
 
 cow_name(i: int) -> string {
@@ -234,6 +378,8 @@ life(e: *Engine, u: *Usables, farmer: *Pusher) -> *Life {
     w.crow_field = 0 - 1
     w.fish_clock = 4.0
     w.fish_t = 2.0
+    w.dodge_push = list.list_new()
+    w.dodge_threats = list.list_new()
     return w
 }
 
