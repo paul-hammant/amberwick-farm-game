@@ -1,0 +1,114 @@
+// farm.livestock: the animals' frame as the farm runs it (farm.life does the
+// animals themselves): where the farmer is told to them, what dodges which
+// machine, what they did said and heard, and E on a cow, the dog or the
+// hives.
+
+import ae3d.core
+import farm.game
+import farm.game (Farm)
+import farm.rules
+import farm.player
+import farm.sound
+import farm.gamehud
+import farm.machines
+import farm.life
+import farm.daytime
+
+// The animals a frame on, and what they did said and heard.
+live(f: *Farm, e: *Engine, delta: float) {
+    w = f.life as *Life
+    l = f.ledger as *Ledger
+    s = f.sounds as *Sounds
+    feet = core.vec3(0.0, 0.0, 0.0)
+    moving = false
+    if f.player != null {
+        p = f.player as *Player
+        feet = player.feet(p)
+        moving = p.speed > 0.4
+    }
+    machine = core.vec3(9999.0, 0.0, 9999.0)
+    if f.driving != null {
+        m = f.driving as *Machine
+        machine = machines.position(m)
+        feet = machine
+        moving = machines.speed(m) > 0.4
+    }
+    wk = null as ptr
+    if f.scene != null { wk = (f.scene as *Scenery).wakes }
+    // the dog told where the farmer is: indoors, or on a machine
+    riding = f.driving != null
+    fwd = core.vec3(0.0, 0.0, 0.0 - 1.0)
+    if riding { fwd = machines.forward(f.driving as *Machine) }
+    indoors = f.player != null && !riding && life.in_house(feet.x, feet.z)
+    life.dog_farmer(w, indoors, riding, fwd)
+    // out of a working machine's way (not on Low)
+    low = game.is_low(f)
+    if f.tractor != null {
+        tm = f.tractor as *Machine
+        reach = 0.0
+        if !low { reach = machines.reach_now(tm) }
+        life.dodge(w, tm.push as *Pusher, reach)
+    }
+    if f.combine != null {
+        cm = f.combine as *Machine
+        reach = 0.0
+        if !low { reach = machines.reach_now(cm) }
+        life.dodge(w, cm.push as *Pusher, reach)
+    }
+    life.update(w, delta, feet, moving, machine, f.fields, l, wk, rules.owns(l, "hives"), rules.owns(l, "scarecrow"), daytime.raining(f.day as *Daytime))
+    g = f.hud as *GameHud
+    if w.dog_barked { sound.bark(s) }
+    if w.baa_at >= 0.0 && sound.heard(w.baa_at) > 0.0 { sound.baa(s, sound.heard(w.baa_at), 0.92 + 0.16 * core.sin_of(f.time * 7.3) * core.sin_of(f.time * 7.3)) }
+    if w.quack_at >= 0.0 && sound.heard(w.quack_at) > 0.0 { sound.quack(s, sound.heard(w.quack_at), 0.94 + 0.12 * core.sin_of(f.time * 5.1) * core.sin_of(f.time * 5.1)) }
+    if core.env_int("AMBERWICK_DOG_LOG", 0) != 0 && ((f.time * 2.0) as int) != (((f.time - delta) * 2.0) as int) {
+        dp = life.dog_at(w)
+        println("dog t=${f.time} mode ${w.dog_mode_now} at ${dp.x},${dp.z} farmer ${feet.x},${feet.z} chase ${w.chase_hen} in ${w.chase_clock}")
+    }
+    if w.egg_found {
+        sound.pop(s, 0.9)
+        gamehud.say(g, "An egg!  +$${rules.dollars(rules.good_price(l, rules.EGG))} at the trailer")
+    }
+    if w.crows_in {
+        sound.caw(s, 1.0)
+        gamehud.say(g, "Crows are in the crop! Run at them to chase them off")
+    }
+    if w.crows_off {
+        sound.caw(s, 1.2)
+        gamehud.say(g, "The crows are off")
+    }
+    if w.scared_away { gamehud.say(g, "The scarecrow turned the crows away") }
+    // now and then a cluck, a moo or a caw, by where the farmer is
+    f.voice_clock = f.voice_clock - delta
+    if f.voice_clock <= 0.0 {
+        f.voice_clock = 3.0 + core.sin_of(f.time * 7.3) * 1.5 + 2.0
+        hx = feet.x - (0.0 - 20.0)
+        hz = feet.z - 12.0
+        if hx * hx + hz * hz < 400.0 { sound.cluck(s, 0.9 + 0.2 * core.sin_of(f.time * 3.1)) }
+        cx = feet.x + 18.0
+        cz = feet.z - 79.0
+        if cx * cx + cz * cz < 900.0 && core.sin_of(f.time * 0.7) > 0.6 { sound.moo(s, 0.9 + 0.15 * core.sin_of(f.time)) }
+        if life.crows_down(w) && core.sin_of(f.time * 1.9) > 0.2 { sound.caw(s, 0.9 + 0.3 * core.sin_of(f.time * 5.0)) }
+    }
+}
+
+// E at an animal or the hives: milk, pet, take the honey.
+use_life(f: *Farm, a: ptr) {
+    w = f.life as *Life
+    l = f.ledger as *Ledger
+    s = f.sounds as *Sounds
+    g = f.hud as *GameHud
+    if life.is_cow(w, a) {
+        name = life.milk(w, a, l)
+        sound.moo(s, 1.0)
+        gamehud.say(g, "Milked ${name}  +$${rules.dollars(rules.good_price(l, rules.MILK))} at the trailer")
+    }
+    if a == w.dog_action {
+        life.pet(w)
+        sound.bark(s)
+        gamehud.say(g, "${life.DOG_NAME} wags his tail")
+    }
+    if a == w.hive_action {
+        jars = life.take_honey(w, l)
+        if jars > 0 { gamehud.say(g, "${jars} jars of honey  +$${rules.dollars(rules.good_price(l, rules.HONEY) * (jars as float))}") }
+    }
+}

@@ -1,0 +1,224 @@
+// farm.news: what the farm tells the farmer and what it pays him: a sale at
+// the trailer and its coins counted out, a row of the shop bought (at the
+// stall or at a sign), the Big Harvest bell, a new day and the morning's
+// report, the miller's orders, the tutorial's steps, goals, milestones and
+// levels, and the next goal's chip.
+
+import ae3d.core
+import farm.game (Farm)
+import farm.driving
+import farm.rules
+import farm.player
+import farm.harvest
+import farm.sound
+import farm.gamehud
+import farm.screens
+import farm.fieldsigns
+import farm.machines
+import farm.finale
+
+// The sack poured into the trailer: paid, the coins counted up, the pour heard.
+sell(f: *Farm) {
+    l = f.ledger as *Ledger
+    worth = rules.sack_value(l)
+    if worth <= 0.0 { return }
+    bonus = rules.fill_order(l, f.hour)
+    if bonus > 0.0 { gamehud.notice(f.hud as *GameHud, "THE MILLER", "Order filled!", "A bonus of $${rules.dollars(bonus)} on top of the sale") }
+    paid = rules.sell_sack(l)
+    s = f.sounds as *Sounds
+    sound.pour(s, 0.6)
+    f.coins_left = 6 + (paid / 60.0) as int
+    if f.coins_left > 24 { f.coins_left = 24 }
+    f.coin_wait = 0.25
+    gamehud.say(f.hud as *GameHud, "Sold for $${rules.dollars(paid)}")
+}
+
+// Row `row` of the shop bought (at the stall or at a sign): said, heard,
+// and what it opens opened.
+bought(f: *Farm, row: int) {
+    s = f.sounds as *Sounds
+    sound.chime(s, 1.2)
+    id = rules.shop_id(row)
+    gamehud.say(f.hud as *GameHud, "Bought: ${rules.shop_name(row)}")
+    if id == "tractor" { driving.add_machine(f, f.engine as *Engine, machines.TRACTOR) }
+    if id == "crown" {
+        f.won = true
+        finale.crowned(f.finale as *Finale)
+        screens.open_win(f.screens as *Screens, f.engine as *Engine, f.ledger as *Ledger, ((f.played + f.time) / 60.0) as int)
+    }
+    if id == "combine" { driving.add_machine(f, f.engine as *Engine, machines.COMBINE) }
+    if rules.shop_kind(row) == "field" {
+        i = 0
+        while i < rules.field_count() {
+            if "field:${rules.field_id(i)}" == id {
+                fs = f.signs as *FieldSigns
+                harvest.sparkle(f.harvest as *Harvest, fieldsigns.sign_at(fs, i), 400)
+                fieldsigns.take_down(fs, i)
+                gamehud.say(f.hud as *GameHud, "${rules.field_name(i)} is yours!")
+            }
+            i = i + 1
+        }
+    }
+}
+
+// The Big Harvest bell rung: every ripe field cut at once, the grain down
+// in a golden carpet.
+ring_bell(f: *Farm) {
+    l = f.ledger as *Ledger
+    h = f.harvest as *Harvest
+    n = harvest.cut_everything(h, f.fields, l)
+    harvest.carpet(h, f.fields, l)
+    l.big_harvests = l.big_harvests + 1
+    s = f.sounds as *Sounds
+    sound.chime(s, 0.5)
+    sound.chime(s, 0.75)
+    gamehud.say(f.hud as *GameHud, "The Big Harvest! ${n} plants cut - gather the grain")
+}
+
+// Past midnight: a new day (the fertilizer wears off by the day, the cows
+// can be milked again).
+new_day(f: *Farm) {
+    l = f.ledger as *Ledger
+    l.day = l.day + 1
+    if l.grow_days > 0.0 {
+        l.grow_days = l.grow_days - 1.0
+        if l.grow_days < 0.0 { l.grow_days = 0.0 }
+    }
+}
+
+// Awake: the morning's report of what yesterday made.
+report(f: *Farm) {
+    l = f.ledger as *Ledger
+    made = l.earned - f.earned_at_dawn
+    f.earned_at_dawn = l.earned
+    gamehud.notice(f.hud as *GameHud, "MORNING REPORT", "Good morning! Day ${l.day}", "Yesterday the farm made $${rules.dollars(made)}. The fields have grown back.")
+    sound.chime(f.sounds as *Sounds, 1.2)
+}
+
+// The miller's order: one a day, sent in the morning, gone at its hour.
+miller(f: *Farm) {
+    l = f.ledger as *Ledger
+    g = f.hud as *GameHud
+    if l.order_item < 0 && l.order_day < l.day && f.hour >= 7.0 && f.hour < 16.0 {
+        r1 = 0.5 + 0.5 * core.sin_of(f.time * 12.9898 + (l.day as float) * 78.233)
+        r2 = 0.5 + 0.5 * core.sin_of(f.time * 4.1414 + (l.day as float) * 3.7)
+        rules.roll_order(l, l.day, r1, r2)
+        gamehud.say(g, "The miller wants ${l.order_need} ${rules.order_name(l.order_item)} by ${hour_text(l.order_deadline)}")
+    }
+    if rules.order_expire(l, f.hour) { gamehud.say(g, "The miller's order went unfilled") }
+    if l.order_item >= 0 {
+        gamehud.order(g, "Miller: ${rules.order_have(l)} / ${l.order_need} ${rules.order_name(l.order_item)} by ${hour_text(l.order_deadline)}")
+    } else {
+        gamehud.order(g, "")
+    }
+}
+
+hour_text(h: float) -> string {
+    whole = h as int
+    m = ((h - (whole as float)) * 60.0 + 0.5) as int
+    pad = ""
+    if m < 10 { pad = "0" }
+    return "${whole}:${pad}${m}"
+}
+
+// The tutorial's steps (data.js TUTORIAL): out to the wheat, a first cut,
+// the sack, a sale, the tractor; each gives way after 90 s regardless.
+tutorial(f: *Farm, delta: float) {
+    g = f.hud as *GameHud
+    l = f.ledger as *Ledger
+    if f.tip_step >= 5 || f.photo {
+        gamehud.tip(g, "", "")
+        return
+    }
+    f.tip_clock = f.tip_clock + delta
+    done = f.tip_clock > 90.0
+    key = ""
+    words = ""
+    match f.tip_step {
+        0 -> {
+            key = "W"
+            words = "Head east along the lane to the wheat"
+            if f.player != null {
+                at = player.feet(f.player as *Player)
+                if at.x > 34.0 && at.x < 88.0 && at.z > 8.0 && at.z < 56.0 { done = true }
+            }
+        }
+        1 -> {
+            key = "LMB"
+            words = "Swing the scythe through the wheat"
+            if l.cut >= 1 { done = true }
+        }
+        2 -> {
+            key = "RMB"
+            words = "Hold the right button: the loose grain flies into your sack"
+            if rules.held(l) >= 1 { done = true }
+        }
+        3 -> {
+            key = "E"
+            words = "Back to the trailer by the barn, and E to sell"
+            if l.sales >= 1 { done = true }
+        }
+        _ -> {
+            key = "E"
+            words = "Buy the tractor at the shop, then E to climb in"
+            if rules.owns(l, "tractor") { done = true }
+        }
+    }
+    if done || rules.owns(l, "tractor") && f.tip_step < 4 {
+        f.tip_step = f.tip_step + 1
+        f.tip_clock = 0.0
+    }
+    gamehud.tip(g, key, words)
+}
+
+// Goals reached, milestones passed, levels made since the last look.
+progress(f: *Farm, level_was: int) {
+    l = f.ledger as *Ledger
+    s = f.sounds as *Sounds
+    g = rules.check_goals(l)
+    while g >= 0 {
+        sound.chime(s, 1.35)
+        gamehud.say(f.hud as *GameHud, "Journal: ${rules.goal_title(g)}  +$${rules.dollars(rules.goal_reward(g))}")
+        g = rules.check_goals(l)
+    }
+    m = rules.check_milestones(l)
+    if m >= 0 {
+        sound.chime(s, 0.8)
+        gamehud.banner(f.hud as *GameHud, rules.milestone_title(m), rules.milestone_words(m))
+    }
+    if l.level > level_was {
+        sound.chime(s, 1.0)
+        gamehud.say(f.hud as *GameHud, "Level ${l.level}! A skill point to spend (Tab)")
+    }
+}
+
+// The next goal's chip: the cheapest useful thing and what it still costs.
+next_goal(f: *Farm) {
+    l = f.ledger as *Ledger
+    g = f.hud as *GameHud
+    row = rules.next_goal(l)
+    if row < 0 {
+        gamehud.next_goal(g, "", false)
+        return
+    }
+    short = rules.shop_price(row) - l.money
+    if short > 0.0 {
+        gamehud.next_goal(g, "${rules.shop_name(row)} - $${rules.dollars(short)} more", false)
+    } else {
+        gamehud.next_goal(g, "${rules.shop_name(row)} - ready at the shop", true)
+    }
+}
+
+// The coins of a sale, counted out one by one.
+coins(f: *Farm, delta: float) {
+    s = f.sounds as *Sounds
+    // the coins of a sale, counted out
+    if f.coins_left > 0 {
+        f.coin_wait = f.coin_wait - delta
+        if f.coin_wait <= 0.0 {
+            sound.coin(s, 0.9 + 0.03 * ((f.coins_left % 7) as float))
+            f.coins_left = f.coins_left - 1
+            f.coin_wait = 0.06
+        }
+    }
+}

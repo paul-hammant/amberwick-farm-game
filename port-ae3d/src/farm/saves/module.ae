@@ -1,0 +1,171 @@
+// farm.saves: the farm saved to its slot and read back (ae3d.persist for the
+// scene, farm.savegame for the farm's own fields): the ledger, the clumps
+// cut, the machines and the farmer where they were, the hour, the animals'
+// day, the camera chosen.
+
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.behaviour
+import farm.game (Farm)
+import farm.driving
+import farm.land
+import farm.crops
+import farm.rules
+import farm.player
+import farm.harvest
+import farm.gamehud
+import farm.fieldsigns
+import farm.machines
+import farm.finale
+import farm.savegame
+import farm.savegame (SaveWorld)
+import ae3d.persist
+import std.json
+
+const SAVE_PATH = "amberwick.save"
+
+// The farm saved to its slot (ae3d.persist): the scene as the engine keeps
+// it, and the farm's own state as the slot's game fields (farm.savegame).
+save_game(f: *Farm, e: *Engine) -> bool {
+    l = f.ledger as *Ledger
+    h = f.harvest as *Harvest
+    w = savegame.world_new(h.cut_count)
+    w.hour = f.hour
+    w.play_seconds = f.played + f.time
+    w.third = 0
+    if f.third { w.third = 1 }
+    w.cam_mode = f.cam_mode
+    k = 0
+    while k < h.cut_count {
+        (w.cut_codes as int[])[k] = (h.cut_codes as int[])[k]
+        (w.cut_times as float[])[k] = (h.cut_time as float[])[k]
+        k = k + 1
+    }
+    w.cut_count = h.cut_count
+    if f.life != null {
+        lf = f.life as *Life
+        w.honey = lf.honey
+        k = 0
+        while k < 5 {
+            (w.milked as int[])[k] = (lf.milked_day as int[])[k]
+            k = k + 1
+        }
+    }
+    put_machine(w, 0, f.tractor)
+    put_machine(w, 1, f.combine)
+    if f.player != null {
+        p = f.player as *Player
+        at = player.feet(p)
+        w.player_x = at.x
+        w.player_z = at.z
+        w.player_yaw = p.yaw
+    }
+    extra = savegame.encode(l, w)
+    ok = persist.save(engine.engine_scene(e), f.base as *Baseline, SAVE_PATH, "Amberwick Farm - day ${l.day}", w.play_seconds, extra)
+    json.json_free(extra)
+    if !ok { println("amberwick: the save failed: ${persist.last_error()}") }
+    return ok
+}
+
+put_machine(w: *SaveWorld, k: int, mp: ptr) {
+    if mp == null { return }
+    m = mp as *Machine
+    at = machines.position(m)
+    fwd = machines.forward(m)
+    v = w.machines as float[]
+    b = k * savegame.MACHINE_FLOATS
+    v[b] = at.x
+    v[b + 1] = at.y
+    v[b + 2] = at.z
+    v[b + 3] = core.atan2_of(0.0 - fwd.x, 0.0 - fwd.z)
+    v[b + 4] = m.load as float
+    u = 0
+    while u < 15 {
+        v[b + 5 + u] = ((m.units as int[])[u]) as float
+        u = u + 1
+    }
+}
+
+get_machine(w: *SaveWorld, k: int, mp: ptr) {
+    if mp == null { return }
+    m = mp as *Machine
+    v = w.machines as float[]
+    b = k * savegame.MACHINE_FLOATS
+    if v[b] == 0.0 && v[b + 2] == 0.0 { return }
+    o = m.object as *GameObject
+    behaviour.object_set_position(o, core.vec3(v[b], land.ground_at(v[b], v[b + 2]) + 0.75, v[b + 2]))
+    behaviour.object_set_rotation(o, core.quat_rotate(v[b + 3], core.vec3(0.0, 1.0, 0.0)))
+    m.load = (v[b + 4] + 0.5) as int
+    u = 0
+    while u < 15 {
+        (m.units as int[])[u] = (v[b + 5 + u] + 0.5) as int
+        u = u + 1
+    }
+}
+
+// The slot read back over the farm: its ledger, the clumps cut, the
+// machines and the farmer where they were, the hour, the animals' day.
+load_game(f: *Farm, e: *Engine) -> bool {
+    info = persist.slot_info(SAVE_PATH)
+    if info == null { return false }
+    game, err = json.object_get(info, "game")
+    l = f.ledger as *Ledger
+    h = f.harvest as *Harvest
+    w = savegame.world_new(65536)
+    ok = err == "" && savegame.decode(game, l, w, 65536)
+    json.json_free(info)
+    if !ok { return false }
+    rules.refresh(l)
+    f.played = w.play_seconds
+    f.third = w.third != 0
+    f.cam_mode = w.cam_mode
+    f.earned_at_dawn = l.earned
+    // the fields bought: their signs down
+    i = 0
+    while i < rules.field_count() {
+        if rules.field_owned(l, i) { fieldsigns.take_down(f.signs as *FieldSigns, i) }
+        i = i + 1
+    }
+    if rules.owns(l, "tractor") { driving.add_machine(f, e, machines.TRACTOR) }
+    if rules.owns(l, "combine") { driving.add_machine(f, e, machines.COMBINE) }
+    get_machine(w, 0, f.tractor)
+    get_machine(w, 1, f.combine)
+    // the clumps cut, as they were, growing on from there
+    k = 0
+    while k < w.cut_count {
+        code = (w.cut_codes as int[])[k]
+        j = code / 65536
+        if j < list.size(f.fields) {
+            fld = list.get_raw(f.fields, j) as *Field
+            crops.set_clump(fld, code % 65536, 0.0, 0.0, 1.0)
+            harvest.remember_cut(h, j, code % 65536)
+            (h.cut_time as float[])[h.cut_count - 1] = (w.cut_times as float[])[k]
+        }
+        k = k + 1
+    }
+    harvest.grow(h, f.fields, 0.6, false, 1.0, rules.golden_odds(l))
+    d = f.day as *Daytime
+    d.hour = w.hour
+    f.hour = w.hour
+    if f.life != null {
+        lf = f.life as *Life
+        lf.honey = w.honey
+        k = 0
+        while k < 5 {
+            (lf.milked_day as int[])[k] = (w.milked as int[])[k]
+            k = k + 1
+        }
+    }
+    if f.player != null {
+        p = f.player as *Player
+        behaviour.object_set_position(p.body as *GameObject, core.vec3(w.player_x, land.ground_at(w.player_x, w.player_z) + 1.0, w.player_z))
+        p.yaw = w.player_yaw
+    }
+    if l.crown != 0 {
+        f.won = true
+        finale.crown_in_place(f.finale as *Finale)
+    }
+    gamehud.say(f.hud as *GameHud, "Welcome back - day ${l.day}")
+    return true
+}

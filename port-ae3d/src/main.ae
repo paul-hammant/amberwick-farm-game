@@ -27,6 +27,10 @@ import ae3d.usable
 import ae3d.usable (Usables)
 import farm.game
 import farm.game (Farm)
+import farm.saves
+import farm.livestock
+import farm.news
+import farm.driving
 import farm.demos
 import farm.demos (DemoPlan)
 import farm.land
@@ -217,8 +221,8 @@ load_step(f: *Farm, e: *Engine) -> bool {
     } else {
         l = f.ledger as *Ledger
         u = f.usables as *Usables
-        if rules.owns(l, "tractor") { add_machine(f, e, machines.TRACTOR) }
-        if rules.owns(l, "combine") { add_machine(f, e, machines.COMBINE) }
+        if rules.owns(l, "tractor") { driving.add_machine(f, e, machines.TRACTOR) }
+        if rules.owns(l, "combine") { driving.add_machine(f, e, machines.COMBINE) }
         f.screens = screens.screens(e, l) as ptr
         if !debug.skipped("life") {
             farmer = null as ptr
@@ -234,10 +238,10 @@ load_step(f: *Farm, e: *Engine) -> bool {
         f.music = core.env_int("AMBERWICK_MUSIC", 1) != 0
         f.scripted = core.env_int("AE3D_FRAMES", 0) > 0
         f.base = persist.baseline(engine.engine_scene(e)) as ptr
-        if core.env_int("AMBERWICK_CONTINUE", 0) != 0 { load_game(f, e) }
+        if core.env_int("AMBERWICK_CONTINUE", 0) != 0 { saves.load_game(f, e) }
         // the title over the farm, on a run with a keyboard
         if !f.scripted && core.env_int("AMBERWICK_TITLE", 1) != 0 {
-            screens.open_title(f.screens as *Screens, e, persist.slot_info(SAVE_PATH) != null)
+            screens.open_title(f.screens as *Screens, e, persist.slot_info(saves.SAVE_PATH) != null)
         }
         game.settings(f, e)
         first = (f.plan as *DemoPlan).first
@@ -245,605 +249,6 @@ load_step(f: *Farm, e: *Engine) -> bool {
         if first == "pause" { screens.open_pause(f.screens as *Screens, e) }
     }
     return f.load_stage >= load_stages()
-}
-
-const SAVE_PATH = "amberwick.save"
-
-// The farm saved to its slot (ae3d.persist): the scene as the engine keeps
-// it, and the farm's own state as the slot's game fields (farm.savegame).
-save_game(f: *Farm, e: *Engine) -> bool {
-    l = f.ledger as *Ledger
-    h = f.harvest as *Harvest
-    w = savegame.world_new(h.cut_count)
-    w.hour = f.hour
-    w.play_seconds = f.played + f.time
-    w.third = 0
-    if f.third { w.third = 1 }
-    w.cam_mode = f.cam_mode
-    k = 0
-    while k < h.cut_count {
-        (w.cut_codes as int[])[k] = (h.cut_codes as int[])[k]
-        (w.cut_times as float[])[k] = (h.cut_time as float[])[k]
-        k = k + 1
-    }
-    w.cut_count = h.cut_count
-    if f.life != null {
-        lf = f.life as *Life
-        w.honey = lf.honey
-        k = 0
-        while k < 5 {
-            (w.milked as int[])[k] = (lf.milked_day as int[])[k]
-            k = k + 1
-        }
-    }
-    put_machine(w, 0, f.tractor)
-    put_machine(w, 1, f.combine)
-    if f.player != null {
-        p = f.player as *Player
-        at = player.feet(p)
-        w.player_x = at.x
-        w.player_z = at.z
-        w.player_yaw = p.yaw
-    }
-    extra = savegame.encode(l, w)
-    ok = persist.save(engine.engine_scene(e), f.base as *Baseline, SAVE_PATH, "Amberwick Farm - day ${l.day}", w.play_seconds, extra)
-    json.json_free(extra)
-    if !ok { println("amberwick: the save failed: ${persist.last_error()}") }
-    return ok
-}
-
-put_machine(w: *SaveWorld, k: int, mp: ptr) {
-    if mp == null { return }
-    m = mp as *Machine
-    at = machines.position(m)
-    fwd = machines.forward(m)
-    v = w.machines as float[]
-    b = k * savegame.MACHINE_FLOATS
-    v[b] = at.x
-    v[b + 1] = at.y
-    v[b + 2] = at.z
-    v[b + 3] = core.atan2_of(0.0 - fwd.x, 0.0 - fwd.z)
-    v[b + 4] = m.load as float
-    u = 0
-    while u < 15 {
-        v[b + 5 + u] = ((m.units as int[])[u]) as float
-        u = u + 1
-    }
-}
-
-get_machine(w: *SaveWorld, k: int, mp: ptr) {
-    if mp == null { return }
-    m = mp as *Machine
-    v = w.machines as float[]
-    b = k * savegame.MACHINE_FLOATS
-    if v[b] == 0.0 && v[b + 2] == 0.0 { return }
-    o = m.object as *GameObject
-    behaviour.object_set_position(o, core.vec3(v[b], land.ground_at(v[b], v[b + 2]) + 0.75, v[b + 2]))
-    behaviour.object_set_rotation(o, core.quat_rotate(v[b + 3], core.vec3(0.0, 1.0, 0.0)))
-    m.load = (v[b + 4] + 0.5) as int
-    u = 0
-    while u < 15 {
-        (m.units as int[])[u] = (v[b + 5 + u] + 0.5) as int
-        u = u + 1
-    }
-}
-
-// The slot read back over the farm: its ledger, the clumps cut, the
-// machines and the farmer where they were, the hour, the animals' day.
-load_game(f: *Farm, e: *Engine) -> bool {
-    info = persist.slot_info(SAVE_PATH)
-    if info == null { return false }
-    game, err = json.object_get(info, "game")
-    l = f.ledger as *Ledger
-    h = f.harvest as *Harvest
-    w = savegame.world_new(65536)
-    ok = err == "" && savegame.decode(game, l, w, 65536)
-    json.json_free(info)
-    if !ok { return false }
-    rules.refresh(l)
-    f.played = w.play_seconds
-    f.third = w.third != 0
-    f.cam_mode = w.cam_mode
-    f.earned_at_dawn = l.earned
-    // the fields bought: their signs down
-    i = 0
-    while i < rules.field_count() {
-        if rules.field_owned(l, i) { fieldsigns.take_down(f.signs as *FieldSigns, i) }
-        i = i + 1
-    }
-    if rules.owns(l, "tractor") { add_machine(f, e, machines.TRACTOR) }
-    if rules.owns(l, "combine") { add_machine(f, e, machines.COMBINE) }
-    get_machine(w, 0, f.tractor)
-    get_machine(w, 1, f.combine)
-    // the clumps cut, as they were, growing on from there
-    k = 0
-    while k < w.cut_count {
-        code = (w.cut_codes as int[])[k]
-        j = code / 65536
-        if j < list.size(f.fields) {
-            fld = list.get_raw(f.fields, j) as *Field
-            crops.set_clump(fld, code % 65536, 0.0, 0.0, 1.0)
-            harvest.remember_cut(h, j, code % 65536)
-            (h.cut_time as float[])[h.cut_count - 1] = (w.cut_times as float[])[k]
-        }
-        k = k + 1
-    }
-    harvest.grow(h, f.fields, 0.6, false, 1.0, rules.golden_odds(l))
-    d = f.day as *Daytime
-    d.hour = w.hour
-    f.hour = w.hour
-    if f.life != null {
-        lf = f.life as *Life
-        lf.honey = w.honey
-        k = 0
-        while k < 5 {
-            (lf.milked_day as int[])[k] = (w.milked as int[])[k]
-            k = k + 1
-        }
-    }
-    if f.player != null {
-        p = f.player as *Player
-        behaviour.object_set_position(p.body as *GameObject, core.vec3(w.player_x, land.ground_at(w.player_x, w.player_z) + 1.0, w.player_z))
-        p.yaw = w.player_yaw
-    }
-    if l.crown != 0 {
-        f.won = true
-        finale.crown_in_place(f.finale as *Finale)
-    }
-    gamehud.say(f.hud as *GameHud, "Welcome back - day ${l.day}")
-    return true
-}
-
-// The Big Harvest bell rung: every ripe field cut at once, the grain down
-// in a golden carpet.
-ring_bell(f: *Farm) {
-    l = f.ledger as *Ledger
-    h = f.harvest as *Harvest
-    n = harvest.cut_everything(h, f.fields, l)
-    harvest.carpet(h, f.fields, l)
-    l.big_harvests = l.big_harvests + 1
-    s = f.sounds as *Sounds
-    sound.chime(s, 0.5)
-    sound.chime(s, 0.75)
-    gamehud.say(f.hud as *GameHud, "The Big Harvest! ${n} plants cut - gather the grain")
-}
-
-// The tutorial's steps (data.js TUTORIAL): out to the wheat, a first cut,
-// the sack, a sale, the tractor; each gives way after 90 s regardless.
-tutorial(f: *Farm, delta: float) {
-    g = f.hud as *GameHud
-    l = f.ledger as *Ledger
-    if f.tip_step >= 5 || f.photo {
-        gamehud.tip(g, "", "")
-        return
-    }
-    f.tip_clock = f.tip_clock + delta
-    done = f.tip_clock > 90.0
-    key = ""
-    words = ""
-    match f.tip_step {
-        0 -> {
-            key = "W"
-            words = "Head east along the lane to the wheat"
-            if f.player != null {
-                at = player.feet(f.player as *Player)
-                if at.x > 34.0 && at.x < 88.0 && at.z > 8.0 && at.z < 56.0 { done = true }
-            }
-        }
-        1 -> {
-            key = "LMB"
-            words = "Swing the scythe through the wheat"
-            if l.cut >= 1 { done = true }
-        }
-        2 -> {
-            key = "RMB"
-            words = "Hold the right button: the loose grain flies into your sack"
-            if rules.held(l) >= 1 { done = true }
-        }
-        3 -> {
-            key = "E"
-            words = "Back to the trailer by the barn, and E to sell"
-            if l.sales >= 1 { done = true }
-        }
-        _ -> {
-            key = "E"
-            words = "Buy the tractor at the shop, then E to climb in"
-            if rules.owns(l, "tractor") { done = true }
-        }
-    }
-    if done || rules.owns(l, "tractor") && f.tip_step < 4 {
-        f.tip_step = f.tip_step + 1
-        f.tip_clock = 0.0
-    }
-    gamehud.tip(g, key, words)
-}
-
-// The miller's order: one a day, sent in the morning, gone at its hour.
-miller(f: *Farm) {
-    l = f.ledger as *Ledger
-    g = f.hud as *GameHud
-    if l.order_item < 0 && l.order_day < l.day && f.hour >= 7.0 && f.hour < 16.0 {
-        r1 = 0.5 + 0.5 * core.sin_of(f.time * 12.9898 + (l.day as float) * 78.233)
-        r2 = 0.5 + 0.5 * core.sin_of(f.time * 4.1414 + (l.day as float) * 3.7)
-        rules.roll_order(l, l.day, r1, r2)
-        gamehud.say(g, "The miller wants ${l.order_need} ${rules.order_name(l.order_item)} by ${hour_text(l.order_deadline)}")
-    }
-    if rules.order_expire(l, f.hour) { gamehud.say(g, "The miller's order went unfilled") }
-    if l.order_item >= 0 {
-        gamehud.order(g, "Miller: ${rules.order_have(l)} / ${l.order_need} ${rules.order_name(l.order_item)} by ${hour_text(l.order_deadline)}")
-    } else {
-        gamehud.order(g, "")
-    }
-}
-
-hour_text(h: float) -> string {
-    whole = h as int
-    m = ((h - (whole as float)) * 60.0 + 0.5) as int
-    pad = ""
-    if m < 10 { pad = "0" }
-    return "${whole}:${pad}${m}"
-}
-
-// A machine on the farm: the tractor by the barn, the combine by the shed,
-// each with an action to climb in.
-add_machine(f: *Farm, e: *Engine, kind: int) {
-    u = f.usables as *Usables
-    if kind == machines.TRACTOR && f.tractor == null {
-        m = machines.machine(e, kind, debug.env_vec3("AMBERWICK_TRACTOR", core.vec3(23.0, 0.0, 14.0)), 0.0 - 1.5708)
-        machines.fit(m, f.ledger as *Ledger)
-        f.tractor = m as ptr
-        f.tractor_use = usable.action(u, m.object as *GameObject, "E", "Drive the tractor") {
-            action_at(core.vec3(0.0, 1.2, 0.0))
-            action_reach(4.5)
-            action_angle(1.3)
-        } as ptr
-        if f.life != null { life.watch_machine(f.life as *Life, m.push as *Pusher) }
-    }
-    if kind == machines.COMBINE && f.combine == null {
-        m = machines.machine(e, kind, debug.env_vec3("AMBERWICK_COMBINE", core.vec3(14.0, 0.0, 44.0)), core.env_float("AMBERWICK_COMBINE_YAW", 0.0 - 2.356))
-        machines.fit(m, f.ledger as *Ledger)
-        tank = (f.plan as *DemoPlan).tank
-        if tank > 0 {
-            (m.units as int[])[0] = tank
-            m.load = tank
-        }
-        f.combine = m as ptr
-        f.combine_use = usable.action(u, m.object as *GameObject, "E", "Drive the combine") {
-            action_at(core.vec3(0.0, 1.8, 0.0))
-            action_reach(5.5)
-            action_angle(1.3)
-        } as ptr
-        if f.life != null { life.watch_machine(f.life as *Life, m.push as *Pusher) }
-    }
-}
-
-// A machine's cutter took clump i of field j: into it, or half loose
-// (a tractor without its hopper).
-machine_cut(context: ptr, j: int, i: int, keep: bool) -> int {
-    f = context as *Farm
-    l = f.ledger as *Ledger
-    return harvest.machine_cut(f.harvest as *Harvest, f.fields, j, i, keep || rules.owns(l, "hopper"), l)
-}
-
-// In a machine: the controls, the cut, the camera, unloading, and E to climb down.
-drive(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
-    m = f.driving as *Machine
-    l = f.ledger as *Ledger
-    s = f.sounds as *Sounds
-    keys = engine.engine_input(e)
-    p = f.player as *Player
-    ahead = 0.0
-    turn = 0.0
-    brake = false
-    if !menu_open {
-        ahead = input.axis(keys, "drive")
-        turn = input.axis(keys, "steer")
-        brake = input.held(keys, "brake")
-    }
-    // AMBERWICK_DEMO=7: driven straight ahead
-    ahead = demos.ahead(f.plan as *DemoPlan, ahead)
-    if core.env_int("AMBERWICK_DRIVE_LOG", 0) != 0 && ((f.time * 2.0) as int) != (((f.time - delta) * 2.0) as int) {
-        v = car.vehicle_of(m.car as *Car)
-        pos = machines.position(m)
-        println("drive t=${f.time} at ${pos.x},${pos.y},${pos.z} speed ${machines.speed(m)} gear ${vehicle.gear(v)} rpm ${vehicle.rpm(v)} load ${m.load}")
-    }
-    machines.fit(m, l)
-    machines.drive(m, ahead, turn, brake)
-    n = machines.cut(m, f.fields, l, machine_cut, f as ptr)
-    sound.engine(s, true, core.clampf(machines.speed(m) / 7.0, 0.0, 1.0))
-    if n > 0 { sound.crunch(s, n / 3 + 1) }
-    // the camera: behind and above (smoothed, eased round), in the cab, or high
-    if input.pressed(keys, "camera") { f.cam_mode = (f.cam_mode + 1) % 3 }
-    at = machines.position(m)
-    fwd = machines.forward(m)
-    cam = engine.engine_camera(e)
-    back = 9.0
-    up = 4.2
-    if m.kind == machines.COMBINE {
-        back = 13.0
-        up = 6.5
-    }
-    if f.cam_mode == 1 {
-        eye = machines.world(m, core.vec3(0.0, 1.85, 0.45))
-        if m.kind == machines.COMBINE { eye = machines.world(m, core.vec3(0.0, 2.75, 0.0 - 1.1)) }
-        core.camera_set_position(cam, eye)
-        core.camera_look_at(cam, core.v3_add(eye, core.v3_add(core.v3_mul(fwd, 10.0), core.vec3(0.0, 0.0 - 1.2, 0.0))))
-    } else {
-        want = core.vec3(at.x - fwd.x * back, at.y + up, at.z - fwd.z * back)
-        if f.cam_mode == 2 { want = core.vec3(at.x - fwd.x * 8.0, at.y + 22.0, at.z - fwd.z * 8.0) }
-        ground = land.ground_at(want.x, want.z) + 1.5
-        if want.y < ground { want = core.vec3(want.x, ground, want.z) }
-        k = core.clampf(delta * 3.0, 0.0, 1.0)
-        f.cam_at = core.v3_lerp(f.cam_at, want, k)
-        // nothing solid between the machine and the camera: slide in front of it
-        look_from = core.v3_add(at, core.vec3(0.0, 2.0, 0.0))
-        to_cam = core.v3_sub(f.cam_at, look_from)
-        reach = core.v3_len(to_cam)
-        shown = f.cam_at
-        if reach > 0.5 {
-            dir = core.v3_mul(to_cam, 1.0 / reach)
-            hit = physics.ray_static_distance(physics.of(e), look_from, dir, reach)
-            if hit >= 0.0 && hit < reach { shown = core.v3_add(look_from, core.v3_mul(dir, hit - 0.6)) }
-        }
-        core.camera_set_position(cam, shown)
-        core.camera_look_at(cam, core.v3_add(at, core.v3_add(core.v3_mul(fwd, 4.0), core.vec3(0.0, 1.2, 0.0))))
-    }
-    p.eye = core.v3_add(at, core.vec3(0.0, 2.0, 0.0))
-    p.look = fwd
-    // by the farm trailer with a load: unload (the hopper does it itself)
-    tx = at.x - 3.0
-    tz = at.z - 5.0
-    near_trailer = tx * tx + tz * tz < 120.0
-    f.unload_wait = f.unload_wait - delta
-    if near_trailer && m.load > 0 {
-        what = "Unload the trailer"
-        if m.kind == machines.COMBINE { what = "Unload the tank" }
-        game.offer(f) {
-            keycap("E")
-            action(what)
-            worth("+$${rules.dollars(rules.units_value(l, m.units))}")
-        }
-        auto = m.kind == machines.TRACTOR && rules.owns(l, "hopper") && machines.speed(m) < 0.5
-        if demos.unloading(f.plan as *DemoPlan, f.time, input.pressed(keys, "use") && !menu_open) || auto {
-            if f.unload_wait <= 0.0 {
-                paid = machines.unload(m, l)
-                m.pouring = 2.5
-                sound.pour(s, 1.6)
-                f.coins_left = 8 + (paid / 200.0) as int
-                if f.coins_left > 30 { f.coins_left = 30 }
-                f.coin_wait = 0.4
-                gamehud.say(f.hud as *GameHud, "Sold for $${rules.dollars(paid)}")
-                f.unload_wait = 1.0
-            }
-        }
-        return
-    }
-    if input.pressed(keys, "use") && !menu_open {
-        leave(f, e)
-        return
-    }
-    game.offer(f) {
-        keycap("E")
-        action("Climb down")
-    }
-}
-
-// E at an animal or the hives: milk, pet, take the honey.
-use_life(f: *Farm, a: ptr) {
-    w = f.life as *Life
-    l = f.ledger as *Ledger
-    s = f.sounds as *Sounds
-    g = f.hud as *GameHud
-    if life.is_cow(w, a) {
-        name = life.milk(w, a, l)
-        sound.moo(s, 1.0)
-        gamehud.say(g, "Milked ${name}  +$${rules.dollars(rules.good_price(l, rules.MILK))} at the trailer")
-    }
-    if a == w.dog_action {
-        life.pet(w)
-        sound.bark(s)
-        gamehud.say(g, "${life.DOG_NAME} wags his tail")
-    }
-    if a == w.hive_action {
-        jars = life.take_honey(w, l)
-        if jars > 0 { gamehud.say(g, "${jars} jars of honey  +$${rules.dollars(rules.good_price(l, rules.HONEY) * (jars as float))}") }
-    }
-}
-
-// Into a machine: the farmer sits in its cab.
-board(f: *Farm, e: *Engine, m: *Machine) {
-    f.driving = m as ptr
-    m.driven = true
-    sc = f.scythe as *Scythe
-    viewmodel.viewmodel_set_visible(sc.vm as *ViewModel, false)
-    at = machines.position(m)
-    fwd = machines.forward(m)
-    f.cam_at = core.vec3(at.x - fwd.x * 9.0, at.y + 4.0, at.z - fwd.z * 9.0)
-    usable.action_enabled(f.tractor_use, false)
-    usable.action_enabled(f.combine_use, false)
-    gamehud.say(f.hud as *GameHud, "W/S drive, A/D steer, Space brakes, V camera, E climb down")
-}
-
-// Out of it: the farmer steps down beside the cab.
-leave(f: *Farm, e: *Engine) {
-    m = f.driving as *Machine
-    machines.park(m)
-    m.driven = false
-    sound.engine(f.sounds as *Sounds, false, 0.0)
-    f.driving = null
-    sc = f.scythe as *Scythe
-    p = f.player as *Player
-    side = machines.world(m, core.vec3(0.0 - 2.4, 0.0, 0.0))
-    behaviour.object_set_position(p.body as *GameObject, core.vec3(side.x, land.ground_at(side.x, side.z) + 1.0, side.z))
-    fwd = machines.forward(m)
-    p.yaw = core.atan2_of(0.0 - fwd.x, 0.0 - fwd.z)
-    avatar.show(f.avatar as *Avatar, f.third)
-    viewmodel.viewmodel_set_visible(sc.vm as *ViewModel, !f.third)
-    if f.tractor_use != null { usable.action_enabled(f.tractor_use, true) }
-    if f.combine_use != null { usable.action_enabled(f.combine_use, true) }
-}
-
-// Row `row` of the shop bought (at the stall or at a sign): said, heard,
-// and what it opens opened.
-bought(f: *Farm, row: int) {
-    s = f.sounds as *Sounds
-    sound.chime(s, 1.2)
-    id = rules.shop_id(row)
-    gamehud.say(f.hud as *GameHud, "Bought: ${rules.shop_name(row)}")
-    if id == "tractor" { add_machine(f, f.engine as *Engine, machines.TRACTOR) }
-    if id == "crown" {
-        f.won = true
-        finale.crowned(f.finale as *Finale)
-        screens.open_win(f.screens as *Screens, f.engine as *Engine, f.ledger as *Ledger, ((f.played + f.time) / 60.0) as int)
-    }
-    if id == "combine" { add_machine(f, f.engine as *Engine, machines.COMBINE) }
-    if rules.shop_kind(row) == "field" {
-        i = 0
-        while i < rules.field_count() {
-            if "field:${rules.field_id(i)}" == id {
-                fs = f.signs as *FieldSigns
-                harvest.sparkle(f.harvest as *Harvest, fieldsigns.sign_at(fs, i), 400)
-                fieldsigns.take_down(fs, i)
-                gamehud.say(f.hud as *GameHud, "${rules.field_name(i)} is yours!")
-            }
-            i = i + 1
-        }
-    }
-}
-
-// Past midnight: a new day (the fertilizer wears off by the day, the cows
-// can be milked again).
-new_day(f: *Farm) {
-    l = f.ledger as *Ledger
-    l.day = l.day + 1
-    if l.grow_days > 0.0 {
-        l.grow_days = l.grow_days - 1.0
-        if l.grow_days < 0.0 { l.grow_days = 0.0 }
-    }
-}
-
-// Awake: the morning's report of what yesterday made.
-report(f: *Farm) {
-    l = f.ledger as *Ledger
-    made = l.earned - f.earned_at_dawn
-    f.earned_at_dawn = l.earned
-    gamehud.notice(f.hud as *GameHud, "MORNING REPORT", "Good morning! Day ${l.day}", "Yesterday the farm made $${rules.dollars(made)}. The fields have grown back.")
-    sound.chime(f.sounds as *Sounds, 1.2)
-}
-
-// The animals a frame on, and what they did said and heard.
-live(f: *Farm, e: *Engine, delta: float) {
-    w = f.life as *Life
-    l = f.ledger as *Ledger
-    s = f.sounds as *Sounds
-    feet = core.vec3(0.0, 0.0, 0.0)
-    moving = false
-    if f.player != null {
-        p = f.player as *Player
-        feet = player.feet(p)
-        moving = p.speed > 0.4
-    }
-    machine = core.vec3(9999.0, 0.0, 9999.0)
-    if f.driving != null {
-        m = f.driving as *Machine
-        machine = machines.position(m)
-        feet = machine
-        moving = machines.speed(m) > 0.4
-    }
-    wk = null as ptr
-    if f.scene != null { wk = (f.scene as *Scenery).wakes }
-    // the dog told where the farmer is: indoors, or on a machine
-    riding = f.driving != null
-    fwd = core.vec3(0.0, 0.0, 0.0 - 1.0)
-    if riding { fwd = machines.forward(f.driving as *Machine) }
-    indoors = f.player != null && !riding && life.in_house(feet.x, feet.z)
-    life.dog_farmer(w, indoors, riding, fwd)
-    // out of a working machine's way (not on Low)
-    low = game.is_low(f)
-    if f.tractor != null {
-        tm = f.tractor as *Machine
-        reach = 0.0
-        if !low { reach = machines.reach_now(tm) }
-        life.dodge(w, tm.push as *Pusher, reach)
-    }
-    if f.combine != null {
-        cm = f.combine as *Machine
-        reach = 0.0
-        if !low { reach = machines.reach_now(cm) }
-        life.dodge(w, cm.push as *Pusher, reach)
-    }
-    life.update(w, delta, feet, moving, machine, f.fields, l, wk, rules.owns(l, "hives"), rules.owns(l, "scarecrow"), daytime.raining(f.day as *Daytime))
-    g = f.hud as *GameHud
-    if w.dog_barked { sound.bark(s) }
-    if w.baa_at >= 0.0 && sound.heard(w.baa_at) > 0.0 { sound.baa(s, sound.heard(w.baa_at), 0.92 + 0.16 * core.sin_of(f.time * 7.3) * core.sin_of(f.time * 7.3)) }
-    if w.quack_at >= 0.0 && sound.heard(w.quack_at) > 0.0 { sound.quack(s, sound.heard(w.quack_at), 0.94 + 0.12 * core.sin_of(f.time * 5.1) * core.sin_of(f.time * 5.1)) }
-    if core.env_int("AMBERWICK_DOG_LOG", 0) != 0 && ((f.time * 2.0) as int) != (((f.time - delta) * 2.0) as int) {
-        dp = life.dog_at(w)
-        println("dog t=${f.time} mode ${w.dog_mode_now} at ${dp.x},${dp.z} farmer ${feet.x},${feet.z} chase ${w.chase_hen} in ${w.chase_clock}")
-    }
-    if w.egg_found {
-        sound.pop(s, 0.9)
-        gamehud.say(g, "An egg!  +$${rules.dollars(rules.good_price(l, rules.EGG))} at the trailer")
-    }
-    if w.crows_in {
-        sound.caw(s, 1.0)
-        gamehud.say(g, "Crows are in the crop! Run at them to chase them off")
-    }
-    if w.crows_off {
-        sound.caw(s, 1.2)
-        gamehud.say(g, "The crows are off")
-    }
-    if w.scared_away { gamehud.say(g, "The scarecrow turned the crows away") }
-    // now and then a cluck, a moo or a caw, by where the farmer is
-    f.voice_clock = f.voice_clock - delta
-    if f.voice_clock <= 0.0 {
-        f.voice_clock = 3.0 + core.sin_of(f.time * 7.3) * 1.5 + 2.0
-        hx = feet.x - (0.0 - 20.0)
-        hz = feet.z - 12.0
-        if hx * hx + hz * hz < 400.0 { sound.cluck(s, 0.9 + 0.2 * core.sin_of(f.time * 3.1)) }
-        cx = feet.x + 18.0
-        cz = feet.z - 79.0
-        if cx * cx + cz * cz < 900.0 && core.sin_of(f.time * 0.7) > 0.6 { sound.moo(s, 0.9 + 0.15 * core.sin_of(f.time)) }
-        if life.crows_down(w) && core.sin_of(f.time * 1.9) > 0.2 { sound.caw(s, 0.9 + 0.3 * core.sin_of(f.time * 5.0)) }
-    }
-}
-
-// Goals reached, milestones passed, levels made since the last look.
-progress(f: *Farm, level_was: int) {
-    l = f.ledger as *Ledger
-    s = f.sounds as *Sounds
-    g = rules.check_goals(l)
-    while g >= 0 {
-        sound.chime(s, 1.35)
-        gamehud.say(f.hud as *GameHud, "Journal: ${rules.goal_title(g)}  +$${rules.dollars(rules.goal_reward(g))}")
-        g = rules.check_goals(l)
-    }
-    m = rules.check_milestones(l)
-    if m >= 0 {
-        sound.chime(s, 0.8)
-        gamehud.banner(f.hud as *GameHud, rules.milestone_title(m), rules.milestone_words(m))
-    }
-    if l.level > level_was {
-        sound.chime(s, 1.0)
-        gamehud.say(f.hud as *GameHud, "Level ${l.level}! A skill point to spend (Tab)")
-    }
-}
-
-// The next goal's chip: the cheapest useful thing and what it still costs.
-next_goal(f: *Farm) {
-    l = f.ledger as *Ledger
-    g = f.hud as *GameHud
-    row = rules.next_goal(l)
-    if row < 0 {
-        gamehud.next_goal(g, "", false)
-        return
-    }
-    short = rules.shop_price(row) - l.money
-    if short > 0.0 {
-        gamehud.next_goal(g, "${rules.shop_name(row)} - $${rules.dollars(short)} more", false)
-    } else {
-        gamehud.next_goal(g, "${rules.shop_name(row)} - ready at the shop", true)
-    }
 }
 
 // The field stood in, and how much of it stands ripe: its chip.
@@ -948,22 +353,6 @@ behaviour_place(o: *GameObject, at: Vec3) {
     behaviour.object_set_position(o, at)
 }
 
-// The sack poured into the trailer: paid, the coins counted up, the pour heard.
-sell(f: *Farm) {
-    l = f.ledger as *Ledger
-    worth = rules.sack_value(l)
-    if worth <= 0.0 { return }
-    bonus = rules.fill_order(l, f.hour)
-    if bonus > 0.0 { gamehud.notice(f.hud as *GameHud, "THE MILLER", "Order filled!", "A bonus of $${rules.dollars(bonus)} on top of the sale") }
-    paid = rules.sell_sack(l)
-    s = f.sounds as *Sounds
-    sound.pour(s, 0.6)
-    f.coins_left = 6 + (paid / 60.0) as int
-    if f.coins_left > 24 { f.coins_left = 24 }
-    f.coin_wait = 0.25
-    gamehud.say(f.hud as *GameHud, "Sold for $${rules.dollars(paid)}")
-}
-
 update(state: ptr, go: *GameObject, delta: float) {
     e = engine.of(go)
     f = g_farm as *Farm
@@ -989,7 +378,7 @@ update(state: ptr, go: *GameObject, delta: float) {
     level_was = l.level
     sc = f.screens as *Screens
     screens.update(sc, e)
-    if sc.bought >= 0 { bought(f, sc.bought) }
+    if sc.bought >= 0 { news.bought(f, sc.bought) }
     if sc.learnt >= 0 {
         sound.chime(s, 1.5)
         gamehud.say(f.hud as *GameHud, "Learnt: ${rules.skill_name(sc.learnt)}")
@@ -998,9 +387,9 @@ update(state: ptr, go: *GameObject, delta: float) {
         sound.chime(s, 0.5)
         gamehud.say(f.hud as *GameHud, sc.refused)
     }
-    if sc.want_continue { _ok = load_game(f, e) }
+    if sc.want_continue { _ok = saves.load_game(f, e) }
     if sc.want_save {
-        if save_game(f, e) { gamehud.say(f.hud as *GameHud, "Saved") }
+        if saves.save_game(f, e) { gamehud.say(f.hud as *GameHud, "Saved") }
     }
     if sc.want_quit { engine.engine_stop(e) }
     if sc.settings_changed { game.settings(f, e) }
@@ -1019,7 +408,7 @@ update(state: ptr, go: *GameObject, delta: float) {
     f.save_clock = f.save_clock + delta
     if f.save_clock > 30.0 && (!f.scripted || core.env_int("AMBERWICK_SAVE", 0) != 0) {
         f.save_clock = 0.0
-        _saved = save_game(f, e)
+        _saved = saves.save_game(f, e)
     }
     finale.update(f.finale as *Finale, delta, f.won, f.hour)
     fz = f.finale as *Finale
@@ -1027,13 +416,6 @@ update(state: ptr, go: *GameObject, delta: float) {
     if fz.burst_near { sound.bang(s, 1.0) }
     if fz.up_far { sound.whistle(s, 0.15, 1.0) }
     if fz.burst_far { sound.bang(s, 0.25) }
-    // the combine's reel turning with its speed while it is driven
-    if f.combine != null {
-        cm = f.combine as *Machine
-        reel_level = 0.0
-        if f.driving == f.combine { reel_level = core.clampf(machines.speed(cm) / 5.2, 0.0, 1.0) }
-        sound.reel(s, reel_level)
-    }
     if f.dressing != null {
         // the gates open for the farmer on foot, or for the machine he drives
         who = engine.engine_camera(e).position
@@ -1062,10 +444,10 @@ update(state: ptr, go: *GameObject, delta: float) {
     }
     sound.rain(s, d.rain, indoors)
     if d.thunder { sound.thunder(s) }
-    if d.day_turned { new_day(f) }
+    if d.day_turned { news.new_day(f) }
     if d.woke {
         harvest.grow_all(h, f.fields, rules.golden_odds(l))
-        report(f)
+        news.report(f)
     }
     if d.shower_ended { gamehud.say(f.hud as *GameHud, "A rainbow!") }
     gamehud.time(f.hud as *GameHud, "Day ${l.day}  ${daytime.clock_text(d)}")
@@ -1082,38 +464,9 @@ update(state: ptr, go: *GameObject, delta: float) {
     if f.scene != null { scenery.update(f.scene as *Scenery, delta, 0.6, 0.0 - 0.8, gust) }
 
     game.prompt_clear(f)
-    if f.tractor != null { machines.update(f.tractor as *Machine, delta) }
-    if f.combine != null {
-        cm = f.combine as *Machine
-        machines.update(cm, delta)
-        if cm.pouring > 0.0 && cm.pouring < 2.2 {
-            from = machines.spout(cm)
-            harvest.pour(h, from, core.vec3(from.x, land.ground_at(from.x, from.z) + 0.5, from.z), 60)
-        }
-    }
-    if f.tractor != null {
-        tm = f.tractor as *Machine
-        if tm.pouring > 0.0 {
-            back = machines.world(tm, core.vec3(0.0, 0.8, 5.2))
-            harvest.pour(h, back, core.vec3(back.x, back.y - 1.0, back.z + 0.5), 40)
-        }
-    }
+    driving.machines_frame(f, delta)
     if f.driving != null {
-        drive(f, e, delta, menu_open)
-        dm = f.driving as *Machine
-        av = f.avatar as *Avatar
-        in_cab = f.cam_mode != 1
-        if in_cab != av.shown { avatar.show(av, in_cab) }
-        seat = machines.world(dm, core.vec3(0.0, 0.32, 0.7))
-        if dm.kind == machines.COMBINE { seat = machines.world(dm, core.vec3(0.0, 1.55, 0.0 - 0.95)) }
-        fwd_m = machines.forward(dm)
-        avatar.place(av, seat, core.atan2_of(0.0 - fwd_m.x, 0.0 - fwd_m.z), 0.0, delta, 0.0 - 1.0, false, true)
-        title = "TRAILER"
-        if dm.kind == machines.COMBINE { title = "GRAIN TANK" }
-        gamehud.machine(f.hud as *GameHud, title, dm.load, dm.cap)
-        if input.pressed(keys, "skills") { screens.open_skills(sc, e) }
-        if input.pressed(keys, "journal") { screens.open_journal(sc, e) }
-        fieldsigns.draw(f.signs as *FieldSigns, e, machines.position(dm))
+        driving.in_cab(f, e, delta, menu_open)
     } else if f.player != null {
         gamehud.machine(f.hud as *GameHud, "", 0, 0)
         p = f.player as *Player
@@ -1237,9 +590,9 @@ update(state: ptr, go: *GameObject, delta: float) {
             if usable.hold(u, a, using, delta) {
                 used = uses.which(f.uses as *Uses, a)
                 match used {
-                    uses.SELL -> { sell(f) }
+                    uses.SELL -> { news.sell(f) }
                     uses.SHOP -> { screens.open_shop(sc, e) }
-                    uses.BELL -> { ring_bell(f) }
+                    uses.BELL -> { news.ring_bell(f) }
                     uses.FISH -> {
                         fishing.start(f.fishing as *Fishing)
                         viewmodel.viewmodel_set_visible((f.scythe as *Scythe).vm as *ViewModel, false)
@@ -1253,13 +606,13 @@ update(state: ptr, go: *GameObject, delta: float) {
                     }
                     _ -> {}
                 }
-                if a == (f.tractor_use as *usable.Action) { board(f, e, f.tractor as *Machine) }
-                if f.life != null { use_life(f, a as ptr) }
-                if a == (f.combine_use as *usable.Action) { board(f, e, f.combine as *Machine) }
+                if a == (f.tractor_use as *usable.Action) { driving.board(f, e, f.tractor as *Machine) }
+                if f.life != null { livestock.use_life(f, a as ptr) }
+                if a == (f.combine_use as *usable.Action) { driving.board(f, e, f.combine as *Machine) }
                 if sign >= 0 {
                     row = rules.shop_row("field:${rules.field_id(sign)}")
                     why = rules.buy(l, row)
-                    if why == "" { bought(f, row) } else { gamehud.say(f.hud as *GameHud, why) }
+                    if why == "" { news.bought(f, row) } else { gamehud.say(f.hud as *GameHud, why) }
                 }
             }
             game.offer(f) { held_for(usable.hold_progress(u)) }
@@ -1269,7 +622,7 @@ update(state: ptr, go: *GameObject, delta: float) {
     } else {
         fieldsigns.draw(f.signs as *FieldSigns, e, engine.engine_camera(e).position)
     }
-    if f.life != null { live(f, e, delta) }
+    if f.life != null { livestock.live(f, e, delta) }
     // fishing: the left button casts and strikes
     fi = f.fishing as *Fishing
     if fishing.active(fi) && f.player != null {
@@ -1292,21 +645,13 @@ update(state: ptr, go: *GameObject, delta: float) {
     buying = demos.buying(f.plan as *DemoPlan, f.time)
     if buying != "" && !f.won {
         row = rules.shop_row(buying)
-        if rules.buy(l, row) == "" { bought(f, row) }
+        if rules.buy(l, row) == "" { news.bought(f, row) }
     }
-    miller(f)
-    tutorial(f, delta)
-    progress(f, level_was)
-    next_goal(f)
-    // the coins of a sale, counted out
-    if f.coins_left > 0 {
-        f.coin_wait = f.coin_wait - delta
-        if f.coin_wait <= 0.0 {
-            sound.coin(s, 0.9 + 0.03 * ((f.coins_left % 7) as float))
-            f.coins_left = f.coins_left - 1
-            f.coin_wait = 0.06
-        }
-    }
+    news.miller(f)
+    news.tutorial(f, delta)
+    news.progress(f, level_was)
+    news.next_goal(f)
+    news.coins(f, delta)
     if menu_open || fishing.active(fi) { game.withdraw(f) }
     if screens.show_fps(sc) { gamehud.time(f.hud as *GameHud, "Day ${l.day}  ${daytime.clock_text(d)}  ${(engine.engine_fps(e) + 0.5) as int} fps") }
     pr = game.offer(f)
@@ -1348,7 +693,7 @@ main() {
     game = engine.object(e, "Farm", null)
     engine.script(game, "farm", null, start, update)
     engine.engine_run(e)
-    if !f.scripted && f.loaded { _saved = save_game(f, e) }
+    if !f.scripted && f.loaded { _saved = saves.save_game(f, e) }
     if f.palette != null { skypalette.palette_free(f.palette as *Palette) }
     engine.engine_free(e)
 }
