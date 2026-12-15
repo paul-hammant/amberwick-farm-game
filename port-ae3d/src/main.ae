@@ -10,11 +10,7 @@
 // Escape lets the mouse go.
 //
 // Debug start (farm.debug): AMBERWICK_ALL, _POS, _LOOK, _HOUR, _WEATHER,
-// _FLY (the engine's fly camera), _DEMO (1 the farmer cuts and gathers on
-// its own, 2 sells a full sack, 3 opens the shop, 4 the skill tree, 5 the
-// journal, 6 buys the field whose sign is in front, 7 drives what is in
-// front, 8 unloads a combine, 9 goes to bed, 10 the title, 11 the pause
-// menu, 12 fishes, 13 rings the bell, 14 buys the crown), _SKIP,
+// _FLY (the engine's fly camera), _DEMO (the table in farm.demos), _SKIP,
 // _CONTINUE (the save), _SAVE (save on a scripted run too), _MUSIC.
 
 import std.list
@@ -31,6 +27,8 @@ import ae3d.usable
 import ae3d.usable (Usables)
 import farm.game
 import farm.game (Farm)
+import farm.demos
+import farm.demos (DemoPlan)
 import farm.land
 import farm.debug
 import farm.yard
@@ -161,11 +159,7 @@ load_step(f: *Farm, e: *Engine) -> bool {
         if debug.all_unlocked() { rules.unlock_all(l) }
         // AMBERWICK_MONEY=n: a new farm with n dollars in the purse
         if core.env_int("AMBERWICK_MONEY", 0) > 0 { l.money = core.env_int("AMBERWICK_MONEY", 0) as float }
-        if f.demo == 2 {
-            _g = rules.add_grain(l, 188, false)
-            _o = rules.add_grain(l, 2, true)
-        }
-        if f.demo == 6 { l.money = 1500.0 }
+        demos.stock(f.plan as *DemoPlan, l)
     } else if st < 4 + nf {
         l = f.ledger as *Ledger
         i = st - 4
@@ -246,8 +240,9 @@ load_step(f: *Farm, e: *Engine) -> bool {
             screens.open_title(f.screens as *Screens, e, persist.slot_info(SAVE_PATH) != null)
         }
         game.settings(f, e)
-        if f.demo == 10 { screens.open_title(f.screens as *Screens, e, true) }
-        if f.demo == 11 { screens.open_pause(f.screens as *Screens, e) }
+        first = (f.plan as *DemoPlan).first
+        if first == "title" { screens.open_title(f.screens as *Screens, e, true) }
+        if first == "pause" { screens.open_pause(f.screens as *Screens, e) }
     }
     return f.load_stage >= load_stages()
 }
@@ -507,10 +502,10 @@ add_machine(f: *Farm, e: *Engine, kind: int) {
     if kind == machines.COMBINE && f.combine == null {
         m = machines.machine(e, kind, debug.env_vec3("AMBERWICK_COMBINE", core.vec3(14.0, 0.0, 44.0)), core.env_float("AMBERWICK_COMBINE_YAW", 0.0 - 2.356))
         machines.fit(m, f.ledger as *Ledger)
-        if f.demo == 8 {
-            // AMBERWICK_DEMO=8: a tank of wheat to unload
-            (m.units as int[])[0] = 9000
-            m.load = 9000
+        tank = (f.plan as *DemoPlan).tank
+        if tank > 0 {
+            (m.units as int[])[0] = tank
+            m.load = tank
         }
         f.combine = m as ptr
         f.combine_use = usable.action(u, m.object as *GameObject, "E", "Drive the combine") {
@@ -546,7 +541,7 @@ drive(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
         brake = input.held(keys, "brake")
     }
     // AMBERWICK_DEMO=7: driven straight ahead
-    if f.demo == 7 { ahead = 1.0 }
+    ahead = demos.ahead(f.plan as *DemoPlan, ahead)
     if core.env_int("AMBERWICK_DRIVE_LOG", 0) != 0 && ((f.time * 2.0) as int) != (((f.time - delta) * 2.0) as int) {
         v = car.vehicle_of(m.car as *Car)
         pos = machines.position(m)
@@ -609,7 +604,7 @@ drive(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
             worth("+$${rules.dollars(rules.units_value(l, m.units))}")
         }
         auto = m.kind == machines.TRACTOR && rules.owns(l, "hopper") && machines.speed(m) < 0.5
-        if (input.pressed(keys, "use") && !menu_open) || auto || (f.demo == 8 && f.time > 2.0) {
+        if demos.unloading(f.plan as *DemoPlan, f.time, input.pressed(keys, "use") && !menu_open) || auto {
             if f.unload_wait <= 0.0 {
                 paid = machines.unload(m, l)
                 m.pouring = 2.5
@@ -900,7 +895,7 @@ third_person(f: *Farm, e: *Engine, delta: float) {
     swing = 0.0 - 1.0
     if scythe.swinging(sy) { swing = sy.swing_t / sy.swing_len }
     keys = engine.engine_input(e)
-    gathering = input.held(keys, "gather") || f.demo == 1 && f.time > 3.0
+    gathering = demos.gather(f.plan as *DemoPlan, f.time, input.held(keys, "gather"))
     avatar.place(a, feet, p.yaw, p.speed, delta, swing, gathering, false)
     fwd = player.forward(p)
     want = core.vec3(feet.x - fwd.x * 4.6, feet.y + 2.6 - p.pitch * 1.5, feet.z - fwd.z * 4.6)
@@ -1129,13 +1124,14 @@ update(state: ptr, go: *GameObject, delta: float) {
             player.lock(p, e, true)
         } else {
             want_swing = p.locked && input.held(keys, "swing") && !fishing.active(f.fishing as *Fishing)
-            if f.demo == 1 { want_swing = f.time > 1.0 && f.time < 3.4 }
+            want_swing = demos.swing(f.plan as *DemoPlan, f.time, want_swing)
             scythe.set_golden(sy, rules.owns(l, "goldenscythe") || core.env_int("AMBERWICK_GOLDEN", 0) != 0)
             if want_swing && scythe.swing(sy, rules.swing_seconds(l, f.stacks, f.cutting_run)) { sound.swoosh(s) }
         }
-        if input.pressed(keys, "skills") || (f.demo == 4 && f.time > 1.0) { screens.open_skills(sc, e) }
-        if input.pressed(keys, "journal") || (f.demo == 5 && f.time > 1.0) { screens.open_journal(sc, e) }
-        if f.demo == 3 && f.time > 1.0 { screens.open_shop(sc, e) }
+        opening = demos.opening(f.plan as *DemoPlan, f.time)
+        if input.pressed(keys, "skills") || opening == "skills" { screens.open_skills(sc, e) }
+        if input.pressed(keys, "journal") || opening == "journal" { screens.open_journal(sc, e) }
+        if opening == "shop" { screens.open_shop(sc, e) }
         player.step(p, e, delta)
         if input.pressed(keys, "camera") && !menu_open { f.third = !f.third }
         third_person(f, e, delta)
@@ -1167,7 +1163,7 @@ update(state: ptr, go: *GameObject, delta: float) {
         }
         // gathering: the grain near the aim and the feet, into the sack
         gathering = input.held(keys, "gather") && !menu_open
-        if f.demo == 1 { gathering = f.time > 3.0 }
+        gathering = demos.gather(f.plan as *DemoPlan, f.time, gathering)
         if gathering {
             f.gather_acc = f.gather_acc + delta * rules.GATHER_RATE
             most = f.gather_acc as int
@@ -1237,17 +1233,7 @@ update(state: ptr, go: *GameObject, delta: float) {
                 game.offer(f) { action("Take ${jars} jars of honey") }
             }
             if sign >= 0 { game.offer(f) { worth("$${rules.dollars(rules.field_price(sign))}") } }
-            using = input.held(keys, "use") && !menu_open
-            // AMBERWICK_DEMO=2: a full sack, sold at a second and a half
-            if f.demo == 2 { using = f.time > 1.5 && f.time < 1.7 }
-            // AMBERWICK_DEMO=6: $1,500 in the purse, a field bought at its sign
-            if f.demo == 6 { using = f.time > 1.0 && f.time < 2.0 }
-            // AMBERWICK_DEMO=7/8: climb into what is in front and drive (7) or unload (8)
-            if f.demo == 7 || f.demo == 8 { using = f.time > 0.5 && f.time < 0.7 }
-            // AMBERWICK_DEMO=9: to bed, in front of it, at once
-            if f.demo == 9 { using = f.time > 0.3 && f.time < 1.2 }
-            // AMBERWICK_DEMO=12: take up the rod at the jetty's end; 13: ring the bell
-            if f.demo == 12 || f.demo == 13 { using = f.time > 0.3 && f.time < 1.6 }
+            using = demos.using(f.plan as *DemoPlan, f.time, input.held(keys, "use") && !menu_open)
             if usable.hold(u, a, using, delta) {
                 used = uses.which(f.uses as *Uses, a)
                 match used {
@@ -1296,18 +1282,16 @@ update(state: ptr, go: *GameObject, delta: float) {
             fishing.stop(fi)
             if f.driving == null { viewmodel.viewmodel_set_visible((f.scythe as *Scythe).vm as *ViewModel, !f.photo) }
         } else {
-            click = input.pressed(keys, "swing") && !menu_open
-            // AMBERWICK_DEMO=12: cast at once, strike at the bite
-            if f.demo == 12 { click = (fi.state == fishing.READY && f.time > 1.0) || fi.state == fishing.BITE }
+            click = demos.fish_click(f.plan as *DemoPlan, f.time, fi.state == fishing.READY, fi.state == fishing.BITE, input.pressed(keys, "swing") && !menu_open)
             wk = null as ptr
             if f.scene != null { wk = (f.scene as *Scenery).wakes }
             got = fishing.step(fi, delta, click, p.look, daytime.raining(d), wk, l)
             if got >= 0 { sound.chime(s, 1.6) }
         }
     }
-    // AMBERWICK_DEMO=14: the crown bought at a second
-    if f.demo == 14 && f.time > 1.0 && !f.won {
-        row = rules.shop_row("crown")
+    buying = demos.buying(f.plan as *DemoPlan, f.time)
+    if buying != "" && !f.won {
+        row = rules.shop_row(buying)
         if rules.buy(l, row) == "" { bought(f, row) }
     }
     miller(f)
@@ -1337,6 +1321,9 @@ main() {
     f = heap.new(Farm)
     f.hour = core.env_float("AMBERWICK_HOUR", 15.5)
     f.demo = core.env_int("AMBERWICK_DEMO", 0)
+    plan = demos.plan(f.demo)
+    f.plan = plan as ptr
+    if f.demo > 0 { println("amberwick: demo ${f.demo}: ${plan.words}") }
     g_farm = f as ptr
     e = engine.engine_new()
     engine.engine_set_size(e, 1280, 720)

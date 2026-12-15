@@ -1,0 +1,60 @@
+// The demos' table (farm.demos): the chosen demo's block fills the plan and
+// no other's does; where a demo says nothing, the player's input comes back.
+
+import std.spec
+import farm.demos
+import farm.rules
+
+table(fw: @keep ptr) {
+    spec.describe(fw, "the demos' table") {
+        idle = demos.plan(0)
+        spec.it("no demo takes nothing over") callback {
+            spec.assert_true(demos.swing(idle, 2.0, true))
+            spec.assert_false(demos.swing(idle, 2.0, false))
+            spec.assert_true(demos.using(idle, 0.4, true))
+            spec.assert_near(demos.ahead(idle, 0.3), 0.3, 0.0001)
+            spec.assert_str_eq(demos.opening(idle, 5.0), "")
+        }
+        two = demos.plan(2)
+        spec.it("a demo has its words") callback { spec.assert_str_eq(two.words, "sells a full sack at the trailer") }
+        spec.it("demo 2 holds E for a moment at a second and a half") callback {
+            spec.assert_false(demos.using(two, 1.4, true))
+            spec.assert_true(demos.using(two, 1.6, false))
+            spec.assert_false(demos.using(two, 1.8, true))
+        }
+        spec.it("and fills the sack") callback {
+            l = rules.ledger()
+            demos.stock(two, l)
+            spec.assert_eq(rules.held(l), 190)
+        }
+        three = demos.plan(3)
+        spec.it("another demo's block leaves this plan alone") callback {
+            spec.assert_eq(three.sack_grain, 0)
+            spec.assert_near(three.money, 0.0, 0.0001)
+            spec.assert_str_eq(demos.opening(three, 1.5), "shop")
+            spec.assert_str_eq(demos.opening(three, 0.5), "")
+        }
+        spec.it("demo 7 drives flat out") callback { spec.assert_near(demos.ahead(demos.plan(7), 0.0), 1.0, 0.0001) }
+        spec.it("demo 8 fills the combine's tank, and unloads after two seconds") callback {
+            eight = demos.plan(8)
+            spec.assert_eq(eight.tank, 9000)
+            spec.assert_false(demos.unloading(eight, 1.0, false))
+            spec.assert_true(demos.unloading(eight, 2.5, false))
+        }
+        spec.it("demo 12 casts when ready and strikes at the bite") callback {
+            twelve = demos.plan(12)
+            spec.assert_false(demos.fish_click(twelve, 0.5, true, false, false))
+            spec.assert_true(demos.fish_click(twelve, 1.5, true, false, false))
+            spec.assert_true(demos.fish_click(twelve, 0.5, false, true, false))
+        }
+        spec.it("demo 14 buys the crown") callback { spec.assert_str_eq(demos.buying(demos.plan(14), 1.5), "crown") }
+        spec.it("a demo not in the table is none") callback { spec.assert_str_eq(demos.plan(99).words, "") }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the demos (farm.demos)")
+    table(fw)
+    return spec.run_summary(fw)
+}

@@ -1,0 +1,228 @@
+// farm.demos: what AMBERWICK_DEMO=n does, as one table. Each demo is a block
+// of what it takes over from the player and when (seconds since the farm
+// finished loading); the frame asks the plan, passing what the player is
+// doing, and gets that back wherever the demo says nothing:
+//
+//     want_swing = demos.swing(plan, f.time, want_swing)
+//
+// The table is the list of demos, each with its words, so it is also their
+// documentation; AMBERWICK_DEMO prints the chosen one's words at the start.
+
+import farm.rules
+import farm.rules (Ledger)
+
+const NEVER = 0.0 - 1.0
+
+struct DemoPlan {
+    number: int
+    words: string
+    swing_from: float          // the scythe swung between these
+    swing_to: float
+    gather_from: float         // gathering from this on
+    use_from: float            // E held between these
+    use_to: float
+    open_at: float             // a screen opened from this on
+    opens: string              // "shop", "skills", "journal"
+    ahead: float               // the machine driven at this throttle (0: the player's)
+    unload_from: float         // the load unloaded from this on
+    sack_grain: int            // the sack filled at the start: grain, golden grain
+    sack_golden: int
+    money: float               // the purse at the start (0: as it is)
+    tank: int                  // the combine's tank filled with this much wheat
+    first: string              // a screen open at the start: "title", "pause"
+    fishes: bool               // casts at once, strikes at the bite
+    cast_from: float
+    buy_at: float              // a row of the shop bought from this on
+    buys: string
+}
+
+// The plan for demo `number` (0: none, and nothing is taken over).
+plan(number: int) -> *DemoPlan {
+    return demos(number) {
+        demo(1, "the farmer cuts and gathers on his own") {
+            swing_between(1.0, 3.4)
+            gather_from(3.0)
+        }
+        demo(2, "sells a full sack at the trailer") {
+            sack(188, 2)
+            use_between(1.5, 1.7)
+        }
+        demo(3, "opens the shop") { opens_at(1.0, "shop") }
+        demo(4, "opens the skill tree") { opens_at(1.0, "skills") }
+        demo(5, "opens the journal") { opens_at(1.0, "journal") }
+        demo(6, "buys the field whose sign is in front") {
+            money(1500.0)
+            use_between(1.0, 2.0)
+        }
+        demo(7, "climbs into the machine in front and drives") {
+            use_between(0.5, 0.7)
+            drive_ahead(1.0)
+        }
+        demo(8, "unloads a full combine") {
+            tank(9000)
+            use_between(0.5, 0.7)
+            unload_from(2.0)
+        }
+        demo(9, "goes to bed") { use_between(0.3, 1.2) }
+        demo(10, "the title") { first_screen("title") }
+        demo(11, "the pause menu") { first_screen("pause") }
+        demo(12, "takes up the rod at the jetty's end and fishes") {
+            use_between(0.3, 1.6)
+            fish_from(1.0)
+        }
+        demo(13, "rings the Big Harvest bell") { use_between(0.3, 1.6) }
+        demo(14, "buys the Harvest Crown") { buys_at(1.0, "crown") }
+    }
+}
+
+// ── The table's words ──────────────────────────────────────────────────
+
+demos(number: int) -> *DemoPlan {
+    p = heap.new(DemoPlan)
+    p.number = number
+    p.words = ""
+    p.swing_from = NEVER
+    p.swing_to = NEVER
+    p.gather_from = NEVER
+    p.use_from = NEVER
+    p.use_to = NEVER
+    p.open_at = NEVER
+    p.opens = ""
+    p.unload_from = NEVER
+    p.first = ""
+    p.cast_from = NEVER
+    p.buy_at = NEVER
+    p.buys = ""
+    return p
+}
+
+// Demo `n`: its block fills the plan when it is the one chosen, and is
+// ignored otherwise (its setters are given nothing).
+demo(_ctx: @into ptr, n: int, words: string) -> ptr {
+    p = _ctx as *DemoPlan
+    if p == null || p.number != n { return null }
+    p.words = words
+    return p as ptr
+}
+
+swing_between(_ctx: ptr, from: float, to: float) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.swing_from = from
+    p.swing_to = to
+}
+
+gather_from(_ctx: ptr, from: float) {
+    if _ctx != null { (_ctx as *DemoPlan).gather_from = from }
+}
+
+use_between(_ctx: ptr, from: float, to: float) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.use_from = from
+    p.use_to = to
+}
+
+opens_at(_ctx: ptr, at: float, screen: string) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.open_at = at
+    p.opens = screen
+}
+
+drive_ahead(_ctx: ptr, throttle: float) {
+    if _ctx != null { (_ctx as *DemoPlan).ahead = throttle }
+}
+
+unload_from(_ctx: ptr, from: float) {
+    if _ctx != null { (_ctx as *DemoPlan).unload_from = from }
+}
+
+sack(_ctx: ptr, grain: int, golden: int) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.sack_grain = grain
+    p.sack_golden = golden
+}
+
+money(_ctx: ptr, dollars: float) {
+    if _ctx != null { (_ctx as *DemoPlan).money = dollars }
+}
+
+tank(_ctx: ptr, wheat: int) {
+    if _ctx != null { (_ctx as *DemoPlan).tank = wheat }
+}
+
+first_screen(_ctx: ptr, screen: string) {
+    if _ctx != null { (_ctx as *DemoPlan).first = screen }
+}
+
+fish_from(_ctx: ptr, from: float) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.fishes = true
+    p.cast_from = from
+}
+
+buys_at(_ctx: ptr, at: float, id: string) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.buy_at = at
+    p.buys = id
+}
+
+// ── What the frame asks ────────────────────────────────────────────────
+
+between(t: float, from: float, to: float) -> bool { return from >= 0.0 && t > from && t < to }
+
+// The scythe swung: the demo's, or the player's.
+swing(p: *DemoPlan, t: float, player: bool) -> bool {
+    if p.swing_from >= 0.0 { return between(t, p.swing_from, p.swing_to) }
+    return player
+}
+
+gather(p: *DemoPlan, t: float, player: bool) -> bool {
+    if p.gather_from >= 0.0 { return t > p.gather_from }
+    return player
+}
+
+// E held on what is in focus.
+using(p: *DemoPlan, t: float, player: bool) -> bool {
+    if p.use_from >= 0.0 { return between(t, p.use_from, p.use_to) }
+    return player
+}
+
+// The screen to open now ("" for none).
+opening(p: *DemoPlan, t: float) -> string {
+    if p.open_at >= 0.0 && t > p.open_at { return p.opens }
+    return ""
+}
+
+// The machine's throttle.
+ahead(p: *DemoPlan, player: float) -> float {
+    if p.ahead != 0.0 { return p.ahead }
+    return player
+}
+
+unloading(p: *DemoPlan, t: float, player: bool) -> bool {
+    return player || (p.unload_from >= 0.0 && t > p.unload_from)
+}
+
+// The rod: cast once ready, struck at the bite.
+fish_click(p: *DemoPlan, t: float, ready: bool, bite: bool, player: bool) -> bool {
+    if p.fishes { return (ready && t > p.cast_from) || bite }
+    return player
+}
+
+// The row of the shop to buy now ("" for none).
+buying(p: *DemoPlan, t: float) -> string {
+    if p.buy_at >= 0.0 && t > p.buy_at { return p.buys }
+    return ""
+}
+
+// The farm's ledger as the demo starts it: the sack filled, the purse.
+stock(p: *DemoPlan, l: *Ledger) {
+    if p.sack_grain > 0 { _g = rules.add_grain(l, p.sack_grain, false) }
+    if p.sack_golden > 0 { _o = rules.add_grain(l, p.sack_golden, true) }
+    if p.money > 0.0 { l.money = p.money }
+}
