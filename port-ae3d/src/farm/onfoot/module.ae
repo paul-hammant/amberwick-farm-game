@@ -1,0 +1,293 @@
+// farm.onfoot: the farmer on foot, a frame at a time: the scythe swung
+// through the crop (the cut counted, a golden ear chimed, a locked field
+// named), the grain gathered into the sack, a pumpkin picked, what is in
+// reach used with E (the HUD's offer said as it is found), the
+// third-person camera, the field stood in; and his rod at the jetty.
+
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.input
+import ae3d.physics
+import ae3d.usable
+import ae3d.usable (Usables)
+import farm.game
+import farm.game (Farm)
+import farm.livestock
+import farm.news
+import farm.driving
+import farm.demos
+import farm.demos (DemoPlan)
+import farm.crops
+import farm.rules
+import farm.player
+import farm.uses
+import farm.uses (Uses)
+import farm.scythe
+import farm.harvest
+import farm.sound
+import farm.gamehud
+import farm.screens
+import farm.fieldsigns
+import farm.daytime
+import farm.fishing
+import farm.finale
+import farm.avatar
+import farm.avatar (Avatar)
+import ae3d.viewmodel
+
+// The third-person view (V on foot): the farmer seen from behind and above,
+// the camera slid in front of anything solid between them; the scythe in
+// his hand instead of the view-model.
+third_person(f: *Farm, e: *Engine, delta: float) {
+    p = f.player as *Player
+    a = f.avatar as *Avatar
+    sy = f.scythe as *Scythe
+    want_shown = f.third && !f.photo
+    if want_shown != a.shown {
+        avatar.show(a, f.third)
+        viewmodel.viewmodel_set_visible(sy.vm as *ViewModel, !f.third && !f.photo)
+    }
+    if !f.third { return }
+    if f.photo && !a.shown { avatar.show(a, true) }
+    feet = player.feet(p)
+    swing = 0.0 - 1.0
+    if scythe.swinging(sy) { swing = sy.swing_t / sy.swing_len }
+    keys = engine.engine_input(e)
+    gathering = demos.gather(f.plan as *DemoPlan, f.time, input.held(keys, "gather"))
+    avatar.place(a, feet, p.yaw, p.speed, delta, swing, gathering, false)
+    fwd = player.forward(p)
+    want = core.vec3(feet.x - fwd.x * 4.6, feet.y + 2.6 - p.pitch * 1.5, feet.z - fwd.z * 4.6)
+    k = core.clampf(delta * 6.0, 0.0, 1.0)
+    f.third_at = core.v3_lerp(f.third_at, want, k)
+    if core.v3_len(core.v3_sub(f.third_at, want)) > 8.0 { f.third_at = want }
+    head = core.vec3(feet.x, feet.y + 1.5, feet.z)
+    to_cam = core.v3_sub(f.third_at, head)
+    reach = core.v3_len(to_cam)
+    shown = f.third_at
+    if reach > 0.3 {
+        dir = core.v3_mul(to_cam, 1.0 / reach)
+        hit = physics.ray_static_distance(physics.of(e), head, dir, reach)
+        if hit >= 0.0 && hit < reach { shown = core.v3_add(head, core.v3_mul(dir, hit - 0.3)) }
+    }
+    cam = engine.engine_camera(e)
+    core.camera_set_position(cam, shown)
+    core.camera_look_at(cam, core.v3_add(head, core.v3_add(core.v3_mul(p.look, 3.0), core.vec3(0.0, 0.0 - 0.3, 0.0))))
+}
+
+// The field stood in, and how much of it stands ripe: its chip.
+field_chip(f: *Farm, at: Vec3, delta: float) {
+    l = f.ledger as *Ledger
+    f.field_clock = f.field_clock - delta
+    inside = 0 - 1
+    n = list.size(f.fields)
+    j = 0
+    while j < n {
+        fld = list.get_raw(f.fields, j) as *Field
+        if crops.inside(fld, at.x, at.z, 0.0) { inside = j }
+        j = j + 1
+    }
+    if inside < 0 {
+        f.field_at = inside
+        gamehud.field(f.hud as *GameHud, "")
+        return
+    }
+    fld = list.get_raw(f.fields, inside) as *Field
+    if inside != f.field_at || f.field_clock <= 0.0 {
+        f.field_share = crops.standing_share(fld)
+        f.field_clock = 1.0
+        f.field_at = inside
+    }
+    pct = (f.field_share * 100.0 + 0.5) as int
+    if rules.field_owned(l, fld.index) {
+        gamehud.field(f.hud as *GameHud, "${fld.name}  ${pct}% standing")
+    } else {
+        gamehud.field(f.hud as *GameHud, "${fld.name}  for sale  $${rules.dollars(rules.field_price(fld.index))}")
+    }
+}
+// A frame of the farmer on foot.
+frame(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
+    l = f.ledger as *Ledger
+    h = f.harvest as *Harvest
+    s = f.sounds as *Sounds
+    keys = engine.engine_input(e)
+    sc = f.screens as *Screens
+    gamehud.machine(f.hud as *GameHud, "", 0, 0)
+    p = f.player as *Player
+    sy = f.scythe as *Scythe
+    if menu_open {
+        if p.locked { player.lock(p, e, false) }
+    } else if !p.locked && !p.scripted && input.pressed(keys, "swing") {
+        player.lock(p, e, true)
+    } else {
+        want_swing = p.locked && input.held(keys, "swing") && !fishing.active(f.fishing as *Fishing)
+        want_swing = demos.swing(f.plan as *DemoPlan, f.time, want_swing)
+        scythe.set_golden(sy, rules.owns(l, "goldenscythe") || core.env_int("AMBERWICK_GOLDEN", 0) != 0)
+        if want_swing && scythe.swing(sy, rules.swing_seconds(l, f.stacks, f.cutting_run)) { sound.swoosh(s) }
+    }
+    opening = demos.opening(f.plan as *DemoPlan, f.time)
+    if input.pressed(keys, "skills") || opening == "skills" { screens.open_skills(sc, e) }
+    if input.pressed(keys, "journal") || opening == "journal" { screens.open_journal(sc, e) }
+    if opening == "shop" { screens.open_shop(sc, e) }
+    player.step(p, e, delta)
+    if input.pressed(keys, "camera") && !menu_open { f.third = !f.third }
+    third_person(f, e, delta)
+    f.since_swing = f.since_swing + delta
+    f.locked_wait = f.locked_wait - delta
+    if scythe.step(sy, delta) {
+        ahead = player.forward(p)
+        n = harvest.swing(h, f.fields, player.feet(p), ahead, rules.blade_reach(l), rules.arc_half(l), l)
+        if n > 0 {
+            if f.since_swing < 1.2 {
+                f.stacks = f.stacks + 1
+                f.cutting_run = f.cutting_run + f.since_swing
+            } else {
+                f.stacks = 0
+                f.cutting_run = 0.0
+            }
+            f.since_swing = 0.0
+        }
+        sound.crunch(s, n)
+        gamehud.swing_count(f.hud as *GameHud, n)
+        if h.last_golden > 0 {
+            sound.chime(s, 1.5)
+            gamehud.say(f.hud as *GameHud, "A golden ear!")
+        }
+        if h.locked >= 0 && f.locked_wait <= 0.0 {
+            gamehud.say(f.hud as *GameHud, "${rules.field_name(h.locked)} is for sale: $${rules.dollars(rules.field_price(h.locked))} at its sign")
+            f.locked_wait = 4.0
+        }
+    }
+    // gathering: the grain near the aim and the feet, into the sack
+    gathering = input.held(keys, "gather") && !menu_open
+    gathering = demos.gather(f.plan as *DemoPlan, f.time, gathering)
+    if gathering {
+        f.gather_acc = f.gather_acc + delta * rules.GATHER_RATE
+        most = f.gather_acc as int
+        f.gather_acc = f.gather_acc - (most as float)
+        feet = player.feet(p)
+        sack_at = core.v3_add(feet, core.vec3(0.0, 1.0, 0.0))
+        radius = rules.gather_radius(l)
+        if rules.magnet_radius(l) > radius { radius = rules.magnet_radius(l) }
+        took = harvest.gather(h, player.aim(p, 4.0), feet, radius, most, sack_at, l)
+        f.pop_wait = f.pop_wait - delta
+        if took > 0 && f.pop_wait <= 0.0 {
+            sound.pop(s, rules.fill_share(l))
+            f.pop_wait = 0.07
+        }
+        if rules.full(l) && took == 0 && (f.hud as *GameHud).toast_t > 3.0 {
+            gamehud.say(f.hud as *GameHud, "The sack is full - sell it at the trailer")
+        }
+    }
+    // the hint: grain on the ground nearby and room in the sack
+    if !gathering && !rules.full(l) && harvest.loose_near(h, player.feet(p), rules.GATHER_RADIUS * 2.5) {
+        game.offer(f) {
+            keycap("RMB")
+            action("Hold to gather the grain")
+        }
+    }
+    // a pumpkin in reach to pick
+    pick = harvest.pick_target(h, f.fields, p.eye, p.look)
+    if pick >= 0 {
+        game.offer(f) {
+            keycap("E")
+            action("Pick the pumpkin")
+            worth("+$${rules.dollars(rules.crop_price(l, rules.PUMPKIN))}")
+        }
+        if input.pressed(keys, "use") {
+            if harvest.pick(h, f.fields, pick, l) {
+                sound.pop(s, rules.fill_share(l))
+            } else if rules.full(l) {
+                gamehud.say(f.hud as *GameHud, "The sack is full - sell it at the trailer")
+            } else {
+                gamehud.say(f.hud as *GameHud, "Stone Pumpkins is for sale: $${rules.dollars(rules.field_price(4))} at its sign")
+            }
+        }
+    }
+    // what is in reach to use
+    u = f.usables as *Usables
+    a = usable.focus(u, p.eye, p.look)
+    if core.env_int("AMBERWICK_USE_LOG", 0) != 0 && ((f.time * 2.0) as int) != (((f.time - delta) * 2.0) as int) {
+        bp = finale.bell_at()
+        println("use t=${f.time} eye ${p.eye.x},${p.eye.y},${p.eye.z} look ${p.look.x},${p.look.y},${p.look.z} focus ${usable.action_label(a)} every ${usable.action_label(usable.focus_every(u, p.eye, p.look))} pick ${pick} bell ${bp.x},${bp.y},${bp.z} owns ${rules.owns(l, "bell")}")
+    }
+    if a != null && pick < 0 {
+        game.offer(f) {
+            keycap("E")
+            action(usable.action_label(a))
+        }
+        sack = rules.sack_value(l)
+        sign = fieldsigns.field_of(f.signs as *FieldSigns, a)
+        if a == (f.sell as *usable.Action) {
+            if sack > 0.0 {
+                game.offer(f) { worth("+$${rules.dollars(sack)}") }
+            } else {
+                game.offer(f) { action("The sack is empty") }
+            }
+        }
+        if f.life != null && a == ((f.life as *Life).hive_action as *usable.Action) {
+            jars = ((f.life as *Life).honey) as int
+            game.offer(f) { action("Take ${jars} jars of honey") }
+        }
+        if sign >= 0 { game.offer(f) { worth("$${rules.dollars(rules.field_price(sign))}") } }
+        using = demos.using(f.plan as *DemoPlan, f.time, input.held(keys, "use") && !menu_open)
+        if usable.hold(u, a, using, delta) {
+            used = uses.which(f.uses as *Uses, a)
+            match used {
+                uses.SELL -> { news.sell(f) }
+                uses.SHOP -> { screens.open_shop(sc, e) }
+                uses.BELL -> { news.ring_bell(f) }
+                uses.FISH -> {
+                    fishing.start(f.fishing as *Fishing)
+                    viewmodel.viewmodel_set_visible((f.scythe as *Scythe).vm as *ViewModel, false)
+                }
+                uses.BED -> {
+                    if uses.bed_open(f.hour) {
+                        daytime.sleep(f.day as *Daytime)
+                    } else {
+                        gamehud.say(f.hud as *GameHud, "Too early for bed - sleep after half past five")
+                    }
+                }
+                _ -> {}
+            }
+            if a == (f.tractor_use as *usable.Action) { driving.board(f, e, f.tractor as *Machine) }
+            if f.life != null { livestock.use_life(f, a as ptr) }
+            if a == (f.combine_use as *usable.Action) { driving.board(f, e, f.combine as *Machine) }
+            if sign >= 0 {
+                row = rules.shop_row("field:${rules.field_id(sign)}")
+                why = rules.buy(l, row)
+                if why == "" { news.bought(f, row) } else { gamehud.say(f.hud as *GameHud, why) }
+            }
+        }
+        game.offer(f) { held_for(usable.hold_progress(u)) }
+    }
+    field_chip(f, player.feet(p), delta)
+    fieldsigns.draw(f.signs as *FieldSigns, e, p.eye)
+}
+
+// The rod, while it is out: the left button casts and strikes; walking off
+// the jetty or climbing into a machine puts it away.
+rod(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
+    l = f.ledger as *Ledger
+    s = f.sounds as *Sounds
+    keys = engine.engine_input(e)
+    d = f.day as *Daytime
+    fi = f.fishing as *Fishing
+    if fishing.active(fi) && f.player != null {
+        p = f.player as *Player
+        at = player.feet(p)
+        sp = fishing.spot()
+        dx = at.x - sp.x
+        dz = at.z - sp.z
+        if dx * dx + dz * dz > 16.0 || f.driving != null {
+            fishing.stop(fi)
+            if f.driving == null { viewmodel.viewmodel_set_visible((f.scythe as *Scythe).vm as *ViewModel, !f.photo) }
+        } else {
+            click = demos.fish_click(f.plan as *DemoPlan, f.time, fi.state == fishing.READY, fi.state == fishing.BITE, input.pressed(keys, "swing") && !menu_open)
+            wk = null as ptr
+            if f.scene != null { wk = (f.scene as *Scenery).wakes }
+            got = fishing.step(fi, delta, click, p.look, daytime.raining(d), wk, l)
+            if got >= 0 { sound.chime(s, 1.6) }
+        }
+    }
+}
