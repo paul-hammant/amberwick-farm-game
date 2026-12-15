@@ -40,6 +40,11 @@ import farm.screens
 import farm.fieldsigns
 import farm.nature
 import farm.scenery
+import farm.machines
+import ae3d.car
+import ae3d.car (Car)
+import ae3d.vehicle
+import ae3d.viewmodel
 
 struct Farm {
     palette: ptr        // *Palette
@@ -66,6 +71,15 @@ struct Farm {
     field_share: float
     field_at: int       // the field stood in, or -1
     scene: ptr          // *Scenery: the mills, the village, the pond
+    tractor: ptr        // *Machine, once bought
+    combine: ptr
+    driving: ptr        // *Machine being driven, or null
+    tractor_use: ptr    // *Action: climb into the tractor
+    combine_use: ptr
+    cam_mode: int       // in a machine: 0 chase, 1 cab, 2 high (V)
+    cam_at: Vec3        // the chase camera's place, smoothed
+    unload_wait: float
+    engine: ptr         // *Engine
     hour: float
     time: float
     demo: int
@@ -122,6 +136,7 @@ day_palette() -> *Palette {
 start(state: ptr, go: *GameObject) {
     e = engine.of(go)
     f = g_farm as *Farm
+    f.engine = e as ptr
     f.land = land.land(e) as ptr
     if !debug.skipped("yard") { f.yard = yard.yard(e) as ptr }
     if !debug.skipped("lanes") { lanes.lanes(e) }
@@ -190,6 +205,8 @@ start(state: ptr, go: *GameObject) {
     } as ptr
     f.usables = u as ptr
     f.signs = fieldsigns.field_signs(e, u, l) as ptr
+    if rules.owns(l, "tractor") { add_machine(f, e, machines.TRACTOR) }
+    if rules.owns(l, "combine") { add_machine(f, e, machines.COMBINE) }
     f.screens = screens.screens(e, l) as ptr
 
     keys = engine.engine_input(e)
@@ -198,6 +215,180 @@ start(state: ptr, go: *GameObject) {
     input.bind_key(keys, "use", platform.KEY_E)
     input.bind_key(keys, "skills", platform.KEY_TAB)
     input.bind_key(keys, "journal", platform.KEY_J)
+    input.bind_key(keys, "camera", platform.KEY_V)
+    input.bind_axis(keys, "drive", platform.KEY_W, platform.KEY_S)
+    input.bind_axis(keys, "steer", platform.KEY_D, platform.KEY_A)
+    input.bind_key(keys, "brake", platform.KEY_SPACE)
+}
+
+// A machine on the farm: the tractor by the barn, the combine by the shed,
+// each with an action to climb in.
+add_machine(f: *Farm, e: *Engine, kind: int) {
+    u = f.usables as *Usables
+    if kind == machines.TRACTOR && f.tractor == null {
+        m = machines.machine(e, kind, debug.env_vec3("AMBERWICK_TRACTOR", core.vec3(23.0, 0.0, 14.0)), 0.0 - 1.5708)
+        machines.fit(m, f.ledger as *Ledger)
+        f.tractor = m as ptr
+        f.tractor_use = usable.action(u, m.object as *GameObject, "E", "Drive the tractor") {
+            action_at(core.vec3(0.0, 1.2, 0.0))
+            action_reach(4.5)
+            action_angle(1.3)
+        } as ptr
+    }
+    if kind == machines.COMBINE && f.combine == null {
+        m = machines.machine(e, kind, debug.env_vec3("AMBERWICK_COMBINE", core.vec3(14.0, 0.0, 44.0)), core.env_float("AMBERWICK_COMBINE_YAW", 0.0 - 2.356))
+        machines.fit(m, f.ledger as *Ledger)
+        if f.demo == 8 {
+            // AMBERWICK_DEMO=8: a tank of wheat to unload
+            (m.units as int[])[0] = 9000
+            m.load = 9000
+        }
+        f.combine = m as ptr
+        f.combine_use = usable.action(u, m.object as *GameObject, "E", "Drive the combine") {
+            action_at(core.vec3(0.0, 1.8, 0.0))
+            action_reach(5.5)
+            action_angle(1.3)
+        } as ptr
+    }
+}
+
+// A machine's cutter took clump i of field j: into it, or half loose
+// (a tractor without its hopper).
+machine_cut(context: ptr, j: int, i: int, keep: bool) -> int {
+    f = context as *Farm
+    l = f.ledger as *Ledger
+    return harvest.machine_cut(f.harvest as *Harvest, f.fields, j, i, keep || rules.owns(l, "hopper"), l)
+}
+
+// In a machine: the controls, the cut, the camera, unloading, and E to climb down.
+drive(f: *Farm, e: *Engine, delta: float, menu_open: bool) -> (string, string, string) {
+    m = f.driving as *Machine
+    l = f.ledger as *Ledger
+    s = f.sounds as *Sounds
+    keys = engine.engine_input(e)
+    p = f.player as *Player
+    ahead = 0.0
+    turn = 0.0
+    brake = false
+    if !menu_open {
+        ahead = input.axis(keys, "drive")
+        turn = input.axis(keys, "steer")
+        brake = input.held(keys, "brake")
+    }
+    // AMBERWICK_DEMO=7: driven straight ahead
+    if f.demo == 7 { ahead = 1.0 }
+    if core.env_int("AMBERWICK_DRIVE_LOG", 0) != 0 && ((f.time * 2.0) as int) != (((f.time - delta) * 2.0) as int) {
+        v = car.vehicle_of(m.car as *Car)
+        pos = machines.position(m)
+        println("drive t=${f.time} at ${pos.x},${pos.y},${pos.z} speed ${machines.speed(m)} gear ${vehicle.gear(v)} rpm ${vehicle.rpm(v)} load ${m.load}")
+    }
+    machines.fit(m, l)
+    machines.drive(m, ahead, turn, brake)
+    n = machines.cut(m, f.fields, l, machine_cut, f as ptr)
+    sound.engine(s, true, core.clampf(machines.speed(m) / 7.0, 0.0, 1.0))
+    if n > 0 { sound.crunch(s, n / 3 + 1) }
+    // the camera: behind and above (smoothed, eased round), in the cab, or high
+    if input.pressed(keys, "camera") { f.cam_mode = (f.cam_mode + 1) % 3 }
+    at = machines.position(m)
+    fwd = machines.forward(m)
+    cam = engine.engine_camera(e)
+    back = 9.0
+    up = 4.2
+    if m.kind == machines.COMBINE {
+        back = 13.0
+        up = 6.5
+    }
+    if f.cam_mode == 1 {
+        eye = machines.world(m, core.vec3(0.0, 1.85, 0.45))
+        if m.kind == machines.COMBINE { eye = machines.world(m, core.vec3(0.0, 2.75, 0.0 - 1.1)) }
+        core.camera_set_position(cam, eye)
+        core.camera_look_at(cam, core.v3_add(eye, core.v3_add(core.v3_mul(fwd, 10.0), core.vec3(0.0, 0.0 - 1.2, 0.0))))
+    } else {
+        want = core.vec3(at.x - fwd.x * back, at.y + up, at.z - fwd.z * back)
+        if f.cam_mode == 2 { want = core.vec3(at.x - fwd.x * 8.0, at.y + 22.0, at.z - fwd.z * 8.0) }
+        ground = land.ground_at(want.x, want.z) + 1.5
+        if want.y < ground { want = core.vec3(want.x, ground, want.z) }
+        k = core.clampf(delta * 3.0, 0.0, 1.0)
+        f.cam_at = core.v3_lerp(f.cam_at, want, k)
+        // nothing solid between the machine and the camera: slide in front of it
+        look_from = core.v3_add(at, core.vec3(0.0, 2.0, 0.0))
+        to_cam = core.v3_sub(f.cam_at, look_from)
+        reach = core.v3_len(to_cam)
+        shown = f.cam_at
+        if reach > 0.5 {
+            dir = core.v3_mul(to_cam, 1.0 / reach)
+            hit = physics.ray_static_distance(physics.of(e), look_from, dir, reach)
+            if hit >= 0.0 && hit < reach { shown = core.v3_add(look_from, core.v3_mul(dir, hit - 0.6)) }
+        }
+        core.camera_set_position(cam, shown)
+        core.camera_look_at(cam, core.v3_add(at, core.v3_add(core.v3_mul(fwd, 4.0), core.vec3(0.0, 1.2, 0.0))))
+    }
+    p.eye = core.v3_add(at, core.vec3(0.0, 2.0, 0.0))
+    p.look = fwd
+    // by the farm trailer with a load: unload (the hopper does it itself)
+    key = ""
+    label = ""
+    price = ""
+    tx = at.x - 3.0
+    tz = at.z - 5.0
+    near_trailer = tx * tx + tz * tz < 120.0
+    f.unload_wait = f.unload_wait - delta
+    if near_trailer && m.load > 0 {
+        worth = rules.units_value(l, m.units)
+        key = "E"
+        label = "Unload the trailer"
+        if m.kind == machines.COMBINE { label = "Unload the tank" }
+        price = "+$${rules.dollars(worth)}"
+        auto = m.kind == machines.TRACTOR && rules.owns(l, "hopper") && machines.speed(m) < 0.5
+        if (input.pressed(keys, "use") && !menu_open) || auto || (f.demo == 8 && f.time > 2.0) {
+            if f.unload_wait <= 0.0 {
+                paid = machines.unload(m, l)
+                m.pouring = 2.5
+                sound.pour(s, 1.6)
+                f.coins_left = 8 + (paid / 200.0) as int
+                if f.coins_left > 30 { f.coins_left = 30 }
+                f.coin_wait = 0.4
+                gamehud.say(f.hud as *GameHud, "Sold for $${rules.dollars(paid)}")
+                f.unload_wait = 1.0
+            }
+        }
+        return key, label, price
+    }
+    if input.pressed(keys, "use") && !menu_open {
+        leave(f, e)
+        return "", "", ""
+    }
+    return "E", "Climb down", ""
+}
+
+// Into a machine: the farmer sits in its cab.
+board(f: *Farm, e: *Engine, m: *Machine) {
+    f.driving = m as ptr
+    sc = f.scythe as *Scythe
+    viewmodel.viewmodel_set_visible(sc.vm as *ViewModel, false)
+    at = machines.position(m)
+    fwd = machines.forward(m)
+    f.cam_at = core.vec3(at.x - fwd.x * 9.0, at.y + 4.0, at.z - fwd.z * 9.0)
+    usable.action_enabled(f.tractor_use, false)
+    usable.action_enabled(f.combine_use, false)
+    gamehud.say(f.hud as *GameHud, "W/S drive, A/D steer, Space brakes, V camera, E climb down")
+}
+
+// Out of it: the farmer steps down beside the cab.
+leave(f: *Farm, e: *Engine) {
+    m = f.driving as *Machine
+    machines.park(m)
+    sound.engine(f.sounds as *Sounds, false, 0.0)
+    f.driving = null
+    sc = f.scythe as *Scythe
+    viewmodel.viewmodel_set_visible(sc.vm as *ViewModel, true)
+    p = f.player as *Player
+    side = machines.world(m, core.vec3(0.0 - 2.4, 0.0, 0.0))
+    behaviour.object_set_position(p.body as *GameObject, core.vec3(side.x, land.ground_at(side.x, side.z) + 1.0, side.z))
+    fwd = machines.forward(m)
+    p.yaw = core.atan2_of(0.0 - fwd.x, 0.0 - fwd.z)
+    if f.tractor_use != null { usable.action_enabled(f.tractor_use, true) }
+    if f.combine_use != null { usable.action_enabled(f.combine_use, true) }
 }
 
 // Row `row` of the shop bought (at the stall or at a sign): said, heard,
@@ -207,6 +398,8 @@ bought(f: *Farm, row: int) {
     sound.chime(s, 1.2)
     id = rules.shop_id(row)
     gamehud.say(f.hud as *GameHud, "Bought: ${rules.shop_name(row)}")
+    if id == "tractor" { add_machine(f, f.engine as *Engine, machines.TRACTOR) }
+    if id == "combine" { add_machine(f, f.engine as *Engine, machines.COMBINE) }
     if rules.shop_kind(row) == "field" {
         i = 0
         while i < rules.field_count() {
@@ -342,7 +535,33 @@ update(state: ptr, go: *GameObject, delta: float) {
     prompt_label = ""
     prompt_price = ""
     hold = 0.0
-    if f.player != null {
+    if f.tractor != null { machines.update(f.tractor as *Machine, delta) }
+    if f.combine != null {
+        cm = f.combine as *Machine
+        machines.update(cm, delta)
+        if cm.pouring > 0.0 && cm.pouring < 2.2 {
+            from = machines.spout(cm)
+            harvest.pour(h, from, core.vec3(from.x, land.ground_at(from.x, from.z) + 0.5, from.z), 60)
+        }
+    }
+    if f.tractor != null {
+        tm = f.tractor as *Machine
+        if tm.pouring > 0.0 {
+            back = machines.world(tm, core.vec3(0.0, 0.8, 5.2))
+            harvest.pour(h, back, core.vec3(back.x, back.y - 1.0, back.z + 0.5), 40)
+        }
+    }
+    if f.driving != null {
+        prompt_key, prompt_label, prompt_price = drive(f, e, delta, menu_open)
+        dm = f.driving as *Machine
+        title = "TRAILER"
+        if dm.kind == machines.COMBINE { title = "GRAIN TANK" }
+        gamehud.machine(f.hud as *GameHud, title, dm.load, dm.cap)
+        if input.pressed(keys, "skills") { screens.open_skills(sc, e) }
+        if input.pressed(keys, "journal") { screens.open_journal(sc, e) }
+        fieldsigns.draw(f.signs as *FieldSigns, e, machines.position(dm))
+    } else if f.player != null {
+        gamehud.machine(f.hud as *GameHud, "", 0, 0)
         p = f.player as *Player
         sy = f.scythe as *Scythe
         if menu_open {
@@ -443,9 +662,13 @@ update(state: ptr, go: *GameObject, delta: float) {
             if f.demo == 2 { using = f.time > 1.5 && f.time < 1.7 }
             // AMBERWICK_DEMO=6: $1,500 in the purse, a field bought at its sign
             if f.demo == 6 { using = f.time > 1.0 && f.time < 2.0 }
+            // AMBERWICK_DEMO=7/8: climb into what is in front and drive (7) or unload (8)
+            if f.demo == 7 || f.demo == 8 { using = f.time > 0.5 && f.time < 0.7 }
             if usable.hold(u, a, using, delta) {
                 if a == (f.sell as *usable.Action) { sell(f) }
                 if a == (f.shop as *usable.Action) { screens.open_shop(sc, e) }
+                if a == (f.tractor_use as *usable.Action) { board(f, e, f.tractor as *Machine) }
+                if a == (f.combine_use as *usable.Action) { board(f, e, f.combine as *Machine) }
                 if sign >= 0 {
                     row = rules.shop_row("field:${rules.field_id(sign)}")
                     why = rules.buy(l, row)
@@ -490,6 +713,7 @@ main() {
     engine.engine_set_clouds(e, 0.35, 1.0)
     engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.35)
     engine.engine_set_exposure(e, core.env_float("AMBERWICK_EXPOSURE", 0.6))
+    engine.engine_set_fixed_step(e, 1.0 / 240.0)
     engine.engine_set_shadow_distance(e, core.env_float("AMBERWICK_SHADOW_DISTANCE", 160.0))
     engine.engine_set_camera_input(e, false)
     game = engine.object(e, "Farm", null)

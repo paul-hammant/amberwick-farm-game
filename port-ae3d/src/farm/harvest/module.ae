@@ -356,6 +356,31 @@ sparkle(h: *Harvest, at: Vec3, n: int) {
     particles.burst(em, n)
 }
 
+// A machine's cut of clump `i` of the field `fields[j]`: stubble, and
+// growing back. `keep` the grain goes in the machine; otherwise half of it
+// falls loose behind (the tractor without its hopper). 1 when it was kept.
+machine_cut(h: *Harvest, fields: ptr, j: int, i: int, keep: bool, l: *Ledger) -> int {
+    f = list.get_raw(fields, j) as *Field
+    gold = crops.golden(f, i)
+    crops.set_clump(f, i, 0.0, 0.0, 1.0)
+    remember_cut(h, j, i)
+    l.cut = l.cut + 1
+    if gold { l.golden_cut = l.golden_cut + 1 }
+    if keep || rnd(h) < 0.5 { return 1 }
+    drop_speck(h, crops.foot_x(f, i) + (rnd(h) - 0.5) * 0.8, crops.foot_z(f, i) + (rnd(h) - 0.5) * 0.8, f.crop, gold)
+    return 0
+}
+
+// A stream of grain from `from` down into `to`: a machine's pour.
+pour(h: *Harvest, from: Vec3, to: Vec3, n: int) {
+    em = h.stream as *Emitter
+    particles.clear_path(em)
+    particles.path_point(em as ptr, from.x, from.y, from.z)
+    particles.move_force(em, 0, to.x, to.y, to.z)
+    particles.set_direction(em, core.vec3(0.0, 0.0 - 1.0, 0.0), 12.0)
+    particles.burst(em, n)
+}
+
 // ── Picking ────────────────────────────────────────────────────────────
 
 // The ripe pumpkin in reach in front of `eye` looking `look`: its field's

@@ -19,6 +19,7 @@ struct Sounds {
     coin: ptr
     chime: ptr
     pour: ptr
+    engine: ptr
     pop_up: float          // the gather pops climb while gathering
 }
 
@@ -95,6 +96,16 @@ sounds(e: *Engine) -> *Sounds {
         adsr(0.05, 0.2, 0.8, 0.3)
         gain(0.16)
     } as ptr
+    // a machine's diesel: a low saw and a square under it through a throaty
+    // low pass, its pitch and loudness with the throttle
+    s.engine = synth.voice(m, "world") {
+        saw(42.0)
+        square(21.0, 0.6, 0.3)
+        lowpass(320.0, 1.4)  tag("throat")  lfo(13.0, 0.25)
+        drive(2.5, 0.5)
+        gain(0.0)  tag("rev")
+        glide(0.25)
+    } as ptr
     s.mixer = m as ptr
     s.player = synth.play(e, m) as ptr
     s.pop_up = 1.0
@@ -133,3 +144,15 @@ pour(s: *Sounds, seconds: float) { synth.trigger(s.pour as *SynthVoice, seconds)
 
 // The wind's loudness: 0 calm to 1 a gale.
 wind(s: *Sounds, gust: float) { synth.set(s.wind as *SynthVoice, "gust", 0.06 + 0.22 * gust) }
+
+// A machine's engine: `on` running, `load` 0 idle .. 1 flat out.
+engine(s: *Sounds, on: bool, load: float) {
+    v = s.engine as *SynthVoice
+    if !on {
+        synth.set(v, "rev", 0.0)
+        return
+    }
+    synth.set_pitch(v, 0.85 + 0.9 * load)
+    synth.set(v, "throat", 260.0 + 600.0 * load)
+    synth.set(v, "rev", 0.10 + 0.08 * load)
+}

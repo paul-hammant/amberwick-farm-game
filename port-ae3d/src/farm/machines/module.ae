@@ -1,0 +1,498 @@
+// farm.machines: the tractor and the combine harvester, each a car of
+// ae3d.vehicle in the engine's loop (ae3d.car): one rigid chassis on the
+// physics heightfield, four wheels with their springs and tyres, an engine
+// and gears. A governor holds it to a farm machine's pace. Its body is
+// voxel boxes (farm.vox, kept), placed on the chassis every frame, and the
+// wheels are the car's own wheel objects.
+//
+// - The tractor (red, chunky, a cab with a light, an exhaust stack) mows a
+//   3 m strip with its front cutter (5 m with the Wide Cutter) and tows a
+//   trailer that fills visibly (6,000; 12,000 bigger). Without the Grain
+//   Hopper half of what it cuts falls as loose grain; with it, it keeps
+//   everything and empties itself when parked by the farm trailer.
+// - The combine (a wide header with a spinning reel, a high cab with a
+//   light, a grain tank that fills) cuts a 6 m swath (9 m wide header) into
+//   an 18,000 tank (30,000) and lays straw rows behind it (ae3d.ribbons
+//   following its chute). Parked by the trailer, E swings the unloading arm
+//   out and pours.
+// Both push the crop aside as they go (a pusher on the chassis) and cut
+// with a box of ae3d.overlap ahead of them.
+
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.behaviour
+import ae3d.physics
+import ae3d.loader
+import ae3d.vehicle
+import ae3d.vehicle (Vehicle, VehicleSpec)
+import ae3d.car
+import ae3d.car (Car)
+import ae3d.overlap
+import ae3d.overlap (Overlaps)
+import ae3d.ribbons
+import ae3d.particles
+import farm.vox
+import farm.vox (VoxModel)
+import farm.crops
+import farm.crops (Field)
+import farm.land
+import farm.rules
+import farm.rules (Ledger)
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern sqrt(x: float) -> float
+extern atan2(y: float, x: float) -> float
+extern calloc(count: int, size: int) -> ptr
+
+const TRACTOR = 0
+const COMBINE = 1
+
+const RED = 0xb8302a
+const RED_DARK = 0x8a221e
+const BLACK = 0x22201e
+const STEEL = 0x6a6a66
+const GLASS = 0x9fb8c0
+const GREEN = 0x3f7a2c
+const GREEN_DARK = 0x2c5a20
+const YELLOW = 0xd8b030
+const WOOD = 0x7a5a3a
+const GRAIN = 0xd8a841
+
+struct Machine {
+    kind: int
+    object: ptr                // *GameObject, the chassis
+    car: ptr                   // *Car
+    body: ptr                  // *VoxModel, kept, about the chassis
+    moving: ptr                // *VoxModel, kept: the reel, or the trailer's load
+    arm: ptr                   // *VoxModel, kept: the combine's unloading arm
+    load_box: ptr              // *VoxModel: the grain heaped in trailer or tank
+    hits: ptr                  // *Overlaps
+    units: ptr                 // int[16]: per crop plain, then golden, as farm.rules' sack
+    load: int
+    cap: int
+    cutter: float              // metres across the cut
+    speed_mul: float
+    reel: float                // the reel's angle
+    arm_out: float             // 0 stowed .. 1 swung out
+    pouring: float             // seconds of pour left
+    marker: ptr                // *Model: the chute, for the straw rows to follow
+    straw: ptr                 // *Ribbon
+    driven: bool
+    seen_cut: int              // plants cut this frame
+}
+
+// The chassis's frame: forward is -z, the ground 0.5 m under its middle.
+const RIDE = 0.5
+
+// ── The bodies ─────────────────────────────────────────────────────────
+
+tractor_body(e: *Engine) -> *VoxModel {
+    return vox.model(e, "Tractor") {
+        keep()
+        jitter(0.05)
+        // the frame and the bonnet
+        box_rot(0.0, 0.35, 0.0 - 0.6, 0.9, 0.55, 2.4, RED, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.78, 0.0 - 1.1, 0.8, 0.5, 1.6, RED, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.56, 0.0 - 1.95, 0.84, 0.62, 0.14, 0x3a3836, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.42, 0.0 - 2.05, 1.6, 0.14, 0.2, STEEL, 0.0, 0.0, 0.0)
+        // the cab: a roof on four posts and glass
+        box_rot(0.0, 0.62, 0.55, 1.3, 0.4, 1.3, RED_DARK, 0.0, 0.0, 0.0)
+        box_rot(0.0 - 0.62, 1.45, 0.0, 0.08, 1.3, 0.08, BLACK, 0.0, 0.0, 0.0)
+        box_rot(0.62, 1.45, 0.0, 0.08, 1.3, 0.08, BLACK, 0.0, 0.0, 0.0)
+        box_rot(0.0 - 0.62, 1.45, 1.1, 0.08, 1.3, 0.08, BLACK, 0.0, 0.0, 0.0)
+        box_rot(0.62, 1.45, 1.1, 0.08, 1.3, 0.08, BLACK, 0.0, 0.0, 0.0)
+        box_rot(0.0, 2.15, 0.55, 1.45, 0.14, 1.45, RED, 0.0, 0.0, 0.0)
+        box_rot(0.0, 1.45, 0.0 - 0.02, 1.16, 1.1, 0.04, GLASS, 0.0, 0.0, 0.0)
+        box_rot(0.0 - 0.63, 1.5, 0.55, 0.03, 0.9, 1.0, GLASS, 0.0, 0.0, 0.0)
+        box_rot(0.63, 1.5, 0.55, 0.03, 0.9, 1.0, GLASS, 0.0, 0.0, 0.0)
+        // the seat and the wheel inside, the cab light on top
+        box_rot(0.0, 0.95, 0.75, 0.5, 0.12, 0.45, BLACK, 0.0, 0.0, 0.0)
+        box_rot(0.0, 1.2, 0.25, 0.36, 0.05, 0.36, BLACK, 0.6, 0.0, 0.0)
+        box_rot(0.0, 2.28, 0.0, 0.3, 0.12, 0.16, 0xfff2c0, 0.0, 0.0, 0.0)
+        // the exhaust stack
+        box_rot(0.32, 1.5, 0.0 - 1.5, 0.1, 1.0, 0.1, BLACK, 0.0, 0.0, 0.0)
+        // the mudguards over the big rear wheels
+        box_rot(0.0 - 0.98, 1.05, 0.85, 0.32, 0.1, 1.4, RED_DARK, 0.0, 0.0, 0.0)
+        box_rot(0.98, 1.05, 0.85, 0.32, 0.1, 1.4, RED_DARK, 0.0, 0.0, 0.0)
+        // the cutter out in front: a bar of guards and a reel housing
+        box_rot(0.0, 0.0 - 0.32, 0.0 - 2.9, 3.0, 0.1, 0.5, STEEL, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.0 - 0.08, 0.0 - 2.75, 3.0, 0.3, 0.1, YELLOW, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.0 - 0.1, 0.0 - 2.35, 0.16, 0.16, 0.8, STEEL, 0.0, 0.0, 0.0)
+        // the hitch and the trailer behind: its bed and sides
+        box_rot(0.0, 0.1, 1.7, 0.14, 0.14, 1.0, STEEL, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.25, 3.6, 1.7, 0.12, 2.8, WOOD, 0.0, 0.0, 0.0)
+        box_rot(0.0 - 0.83, 0.6, 3.6, 0.06, 0.6, 2.8, RED, 0.0, 0.0, 0.0)
+        box_rot(0.83, 0.6, 3.6, 0.06, 0.6, 2.8, RED, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.6, 2.22, 1.7, 0.6, 0.06, RED, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.6, 4.98, 1.7, 0.6, 0.06, RED, 0.0, 0.0, 0.0)
+        cyl_x(0.0, 0.0 - 0.1, 3.6, 0.38, 1.9, BLACK)
+    }
+}
+
+combine_body(e: *Engine) -> *VoxModel {
+    return vox.model(e, "Combine") {
+        keep()
+        jitter(0.05)
+        // the body: a long box, the engine and the tank on top
+        box_rot(0.0, 0.7, 0.3, 2.2, 1.6, 3.6, GREEN, 0.0, 0.0, 0.0)
+        box_rot(0.0, 1.8, 1.0, 2.1, 0.8, 2.2, GREEN_DARK, 0.0, 0.0, 0.0)
+        box_rot(0.0, 2.35, 0.7, 2.3, 0.3, 2.6, GREEN, 0.0, 0.0, 0.0)
+        // the high cab, glass all round, a light on the roof
+        box_rot(0.0, 1.85, 0.0 - 1.15, 1.6, 0.1, 1.2, GREEN_DARK, 0.0, 0.0, 0.0)
+        box_rot(0.0, 2.45, 0.0 - 1.7, 1.5, 1.1, 0.05, GLASS, 0.15, 0.0, 0.0)
+        box_rot(0.0 - 0.78, 2.45, 0.0 - 1.15, 0.05, 1.1, 1.1, GLASS, 0.0, 0.0, 0.0)
+        box_rot(0.78, 2.45, 0.0 - 1.15, 0.05, 1.1, 1.1, GLASS, 0.0, 0.0, 0.0)
+        box_rot(0.0, 3.05, 0.0 - 1.15, 1.7, 0.12, 1.4, GREEN, 0.0, 0.0, 0.0)
+        box_rot(0.0, 3.16, 0.0 - 1.5, 0.4, 0.12, 0.18, 0xfff2c0, 0.0, 0.0, 0.0)
+        box_rot(0.0, 2.0, 0.0 - 0.95, 0.5, 0.12, 0.45, BLACK, 0.0, 0.0, 0.0)
+        // the feeder up to the header and the header itself, 6 m across
+        box_rot(0.0, 0.25, 0.0 - 2.1, 1.3, 0.6, 1.4, GREEN_DARK, 0.3, 0.0, 0.0)
+        box_rot(0.0, 0.0 - 0.15, 0.0 - 3.1, 6.0, 0.6, 1.1, YELLOW, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.0 - 0.42, 0.0 - 3.6, 6.0, 0.08, 0.5, STEEL, 0.0, 0.0, 0.0)
+        box_rot(0.0 - 3.0, 0.2, 0.0 - 3.3, 0.08, 1.0, 1.4, YELLOW, 0.0, 0.0, 0.0)
+        box_rot(3.0, 0.2, 0.0 - 3.3, 0.08, 1.0, 1.4, YELLOW, 0.0, 0.0, 0.0)
+        // the straw chute at the back and the ladder up the side
+        box_rot(0.0, 0.25, 2.25, 1.2, 0.5, 0.5, GREEN_DARK, 0.0 - 0.4, 0.0, 0.0)
+        box_rot(1.12, 1.2, 0.0 - 0.6, 0.06, 1.8, 0.4, BLACK, 0.0, 0.0, 0.0)
+        box_rot(1.0, 0.75, 1.6, 0.5, 0.5, 0.5, BLACK, 0.0, 0.0, 0.0)
+    }
+}
+
+// The combine's reel: six bats on arms about its axle, turned as it goes.
+reel_body(e: *Engine) -> *VoxModel {
+    return vox.model(e, "Combine reel") {
+        keep()
+        jitter(0.0)
+        k = 0
+        while k < 6 {
+            a = (k as float) / 6.0 * 6.2832
+            box_rot(0.0, cos(a) * 0.55, sin(a) * 0.55, 5.8, 0.06, 0.12, 0xc8402a, a, 0.0, 0.0)
+            box_rot(0.0 - 2.5, cos(a) * 0.28, sin(a) * 0.28, 0.05, 0.56, 0.05, STEEL, a, 0.0, 0.0)
+            box_rot(2.5, cos(a) * 0.28, sin(a) * 0.28, 0.05, 0.56, 0.05, STEEL, a, 0.0, 0.0)
+            k = k + 1
+        }
+        cyl_x(0.0, 0.0, 0.0, 0.08, 5.9, STEEL)
+    }
+}
+
+// The unloading arm: a tube from the tank out to the left, pivoting at its root.
+arm_body(e: *Engine) -> *VoxModel {
+    return vox.model(e, "Unloading arm") {
+        keep()
+        jitter(0.0)
+        box_rot(0.0 - 2.2, 0.0, 0.0, 4.4, 0.32, 0.32, GREEN_DARK, 0.0, 0.0, 0.0)
+        box_rot(0.0 - 4.35, 0.0 - 0.3, 0.0, 0.3, 0.6, 0.3, GREEN_DARK, 0.0, 0.0, 0.0)
+    }
+}
+
+// The grain heaped in the trailer or the tank: one box, raised as it fills.
+load_body(e: *Engine) -> *VoxModel {
+    return vox.model(e, "Machine load") {
+        keep()
+        jitter(0.0)
+        box_rot(0.0, 0.0, 0.0, 1.0, 1.0, 1.0, GRAIN, 0.0, 0.0, 0.0)
+    }
+}
+
+// ── Building one ───────────────────────────────────────────────────────
+
+// The car's spec: the engine's GT, its corners set where this machine's
+// wheels are, `front` and `rear` their radii.
+machine_spec(front_x: float, front_z: float, front_r: float, rear_x: float, rear_z: float, rear_r: float) -> *VehicleSpec {
+    s = vehicle.spec_gt()
+    k = 0
+    while k < 4 {
+        c = vehicle.spec_corner(s, k)
+        r = front_r
+        x = front_x
+        z = 0.0 - front_z
+        if k >= 2 {
+            r = rear_r
+            x = rear_x
+            z = rear_z
+        }
+        if k == 0 || k == 2 { x = 0.0 - x }
+        c.mount = core.vec3(x, c.mount.y + (r - c.radius) + (RIDE - 0.5), z)
+        c.radius = r
+        k = k + 1
+    }
+    s.max_steer = 0.6
+    s.drive.traction = 0.2
+    return s
+}
+
+wheel(e: *Engine, c: *Car, k: int, radius: float, width: float) {
+    tyre = loader.cylinder(radius, width, 20)
+    core.model_matte(tyre, 0.04, 0.04, 0.04)
+    w = engine.object(e, "Wheel", tyre)
+    hub_model = loader.cube(1.0)
+    core.model_matte(hub_model, 0.75, 0.6, 0.12)
+    hub = engine.object(e, "Hub", hub_model)
+    behaviour.object_set_scale(hub, core.vec3(width * 1.05, radius * 1.1, radius * 0.25))
+    core.model_set_parent(behaviour.object_transform(hub), behaviour.object_transform(w))
+    car.set_wheel(c, k, w)
+}
+
+machine(e: *Engine, kind: int, at: Vec3, yaw: float) -> *Machine {
+    m = heap.new(Machine)
+    m.kind = kind
+    name = "Tractor"
+    if kind == COMBINE { name = "Combine" }
+    o = engine.object(e, name, null)
+    y = land.ground_at(at.x, at.z) + RIDE + 0.25
+    behaviour.object_set_position(o, core.vec3(at.x, y, at.z))
+    behaviour.object_set_rotation(o, core.quat_rotate(yaw, core.vec3(0.0, 1.0, 0.0)))
+    _rb = physics.rigidbody(o, physics.DYNAMIC)
+    spec = machine_spec(0.82, 1.35, 0.45, 0.95, 0.9, 0.75)
+    if kind == COMBINE {
+        _a = physics.box_collider(o, core.vec3(1.1, 0.9, 1.9), physics.material(0.4, 0.0))
+        spec = machine_spec(1.05, 1.2, 0.8, 0.9, 1.7, 0.5)
+    } else {
+        _b = physics.box_collider(o, core.vec3(0.7, 0.45, 1.5), physics.material(0.4, 0.0))
+    }
+    c = car.attach(o, spec, vehicle.gt_mass(), vehicle.gt_inertia())
+    m.object = o as ptr
+    m.car = c as ptr
+    k = 0
+    while k < 4 {
+        corner = vehicle.spec_corner(spec, k)
+        width = 0.3
+        if corner.radius > 0.6 { width = 0.45 }
+        wheel(e, c, k, corner.radius, width)
+        k = k + 1
+    }
+    vehicle.set_gear(car.vehicle_of(c), 2)
+    if kind == COMBINE {
+        m.body = combine_body(e) as ptr
+        m.moving = reel_body(e) as ptr
+        m.arm = arm_body(e) as ptr
+        m.cap = 18000
+        m.cutter = 6.0
+    } else {
+        m.body = tractor_body(e) as ptr
+        m.cap = 6000
+        m.cutter = 3.0
+    }
+    m.load_box = load_body(e) as ptr
+    m.hits = overlap.overlaps(2048) {
+        overlap_statics(false)
+    } as ptr
+    m.units = calloc(16, 4)
+    m.speed_mul = 1.0
+    // the crop bends away from it
+    pm = loader.cube(0.01)
+    engine.engine_add_model(e, pm)
+    m.marker = pm as ptr
+    reach = 2.4
+    if kind == COMBINE { reach = 3.6 }
+    _p = core.pusher(at.x, y, at.z) {
+        pusher_reach(reach)
+        pusher_strength(1.0)
+        pusher_recover(2.0)
+        pusher_follow(behaviour.object_transform(o), 0.0)
+    }
+    if kind == COMBINE {
+        r = ribbons.ribbon(0.9) {
+            ribbon_ground(straw_ground, null)
+            ribbon_colour(0.62, 0.50, 0.26)
+            ribbon_fade(240.0)
+            ribbon_spacing(0.6)
+            ribbon_follow(pm)
+        }
+        engine.engine_add_model(e, ribbons.ribbon_model(r))
+        m.straw = r as ptr
+    }
+    place_body(m)
+    return m
+}
+
+straw_ground(context: ptr, x: float, z: float) -> float { return land.ground_at(x, z) + 0.03 }
+
+// What owning things does to the machine: the shop's upgrades.
+fit(m: *Machine, l: *Ledger) {
+    if m.kind == TRACTOR {
+        m.cutter = 3.0
+        if rules.owns(l, "widecutter") { m.cutter = 5.0 }
+        m.cap = 6000
+        if rules.owns(l, "bigtrailer") { m.cap = 12000 }
+        m.speed_mul = 1.0
+        if rules.owns(l, "engine") { m.speed_mul = 1.4 }
+    } else {
+        m.cutter = 6.0
+        if rules.owns(l, "header2") { m.cutter = 9.0 }
+        m.cap = 18000
+        if rules.owns(l, "tank2") { m.cap = 30000 }
+        m.speed_mul = 1.0
+    }
+}
+
+position(m: *Machine) -> Vec3 { return behaviour.object_position(m.object as *GameObject) }
+rotation(m: *Machine) -> Quat { return behaviour.object_rotation(m.object as *GameObject) }
+forward(m: *Machine) -> Vec3 { return core.quat_apply(rotation(m), core.vec3(0.0, 0.0, 0.0 - 1.0)) }
+speed(m: *Machine) -> float { return vehicle.speed(car.vehicle_of(m.car as *Car)) }
+
+// Where a point in the chassis's frame is in the world.
+world(m: *Machine, local: Vec3) -> Vec3 { return core.v3_add(position(m), core.quat_apply(rotation(m), local)) }
+
+// The body, its moving parts and its load where the chassis is.
+place_body(m: *Machine) {
+    at = position(m)
+    q = rotation(m)
+    vox.place(m.body as *VoxModel, at, q)
+    full = (m.load as float) / (m.cap as float)
+    if full > 1.0 { full = 1.0 }
+    if m.kind == COMBINE {
+        reel_at = world(m, core.vec3(0.0, 0.55, 0.0 - 3.35))
+        vox.place(m.moving as *VoxModel, reel_at, core.quat_mul(q, core.quat_rotate(m.reel, core.vec3(1.0, 0.0, 0.0))))
+        // the arm swings out from along the body to across it, to the left
+        swing = core.quat_rotate(1.5708 * (1.0 - m.arm_out), core.vec3(0.0, 1.0, 0.0))
+        vox.place(m.arm as *VoxModel, world(m, core.vec3(0.0 - 0.9, 2.45, 1.6)), core.quat_mul(q, swing))
+        // the tank's heap shows over its rim as it fills
+        h = 0.05 + full * 0.55
+        place_load(m, world(m, core.vec3(0.0, 2.45 + h * 0.5, 0.9)), q, core.vec3(1.9 * (0.6 + 0.4 * full), h, 2.2 * (0.6 + 0.4 * full)))
+        // the chute, where the straw falls
+        p = world(m, core.vec3(0.0, 0.0, 2.6))
+        core.model_set_position(m.marker as *Model, p.x, land.ground_at(p.x, p.z), p.z)
+    } else {
+        h = 0.02 + full * 0.62
+        place_load(m, world(m, core.vec3(0.0, 0.31 + h * 0.5, 3.6)), q, core.vec3(1.6, h, 2.7))
+        core.model_set_position(m.marker as *Model, at.x, at.y - 20.0, at.z)
+    }
+}
+
+place_load(m: *Machine, at: Vec3, q: Quat, size: Vec3) {
+    lb = m.load_box as *VoxModel
+    if lb.cubes == null { return }
+    core.model_set_instance_transform(lb.cubes as *Model, 0, at, size, q)
+}
+
+// ── Driving ────────────────────────────────────────────────────────────
+
+// A frame's controls: `ahead` -1..1 (W/S), `turn` -1..1 (A/D), `brake`.
+// The governor holds it to its pace; S from rest is reverse.
+drive(m: *Machine, ahead: float, turn: float, brake: bool) {
+    v = car.vehicle_of(m.car as *Car)
+    sp = vehicle.speed(v)
+    top = 7.0 * m.speed_mul
+    if m.kind == COMBINE { top = 5.2 }
+    vehicle.set_steer(v, 0.0 - turn)
+    if brake {
+        vehicle.set_throttle(v, 0.0)
+        vehicle.set_brake(v, 1.0)
+        return
+    }
+    if ahead > 0.05 {
+        if vehicle.gear(v) != 2 { vehicle.set_gear(v, 2) }
+        want = top * ahead
+        vehicle.set_throttle(v, clampf((want - sp) * 0.6, 0.0, 0.8))
+        if sp > want + 0.5 { vehicle.set_brake(v, 0.3) } else { vehicle.set_brake(v, 0.0) }
+    } else if ahead < 0.0 - 0.05 {
+        if sp > 0.6 && vehicle.gear(v) == 2 {
+            vehicle.set_throttle(v, 0.0)
+            vehicle.set_brake(v, 0.8)
+        } else {
+            if vehicle.gear(v) != 0 { vehicle.set_gear(v, 0) }
+            vehicle.set_brake(v, 0.0)
+            vehicle.set_throttle(v, clampf((3.0 + sp) * 0.4, 0.0, 0.5))
+        }
+    } else {
+        vehicle.set_throttle(v, 0.0)
+        vehicle.set_brake(v, 0.25)
+    }
+}
+
+// Parked: held by its brakes.
+park(m: *Machine) {
+    v = car.vehicle_of(m.car as *Car)
+    vehicle.set_throttle(v, 0.0)
+    vehicle.set_brake(v, 1.0)
+    vehicle.set_steer(v, 0.0)
+}
+
+clampf(v: float, a: float, b: float) -> float {
+    if v < a { return a }
+    if v > b { return b }
+    return v
+}
+
+// ── Cutting ────────────────────────────────────────────────────────────
+
+// What its cutter reaches this frame, cut: the owned fields' ripe standing
+// clumps in a box across its front. How many fell. `drop` is called for
+// each plant whose grain falls loose (the tractor without a hopper).
+cut(m: *Machine, fields: ptr, l: *Ledger, harvest_cut: fn(ptr, int, int, bool) -> int, context: ptr) -> int {
+    m.seen_cut = 0
+    if speed(m) < 0.3 { return 0 }
+    front = 2.8
+    if m.kind == COMBINE { front = 3.4 }
+    centre = world(m, core.vec3(0.0, 0.0, 0.0 - front))
+    box = overlap.box(core.vec3(centre.x, land.ground_at(centre.x, centre.z) + 0.6, centre.z),
+                      core.vec3(m.cutter * 0.5, 1.2, 0.6), rotation(m))
+    hits = m.hits as *Overlaps
+    keep_all = m.kind == COMBINE
+    fell = 0
+    n = list.size(fields)
+    j = 0
+    while j < n {
+        f = list.get_raw(fields, j) as *Field
+        if rules.field_owned(l, f.index) && f.crop != rules.PUMPKIN && crops.inside(f, centre.x, centre.z, m.cutter) {
+            got = overlap.model(hits, f.model as *Model, box)
+            k = 0
+            while k < got {
+                i = overlap.hit_instance(hits, k)
+                if i >= 0 && crops.standing(f, i) {
+                    p = core.vec3(crops.foot_x(f, i), centre.y, crops.foot_z(f, i))
+                    if overlap.point_distance(box, p) <= 0.0 {
+                        golden = crops.golden(f, i)
+                        kept = call(harvest_cut, context, j, i, keep_all) == 1
+                        if kept && m.load < m.cap {
+                            u = m.units as int[]
+                            slot = f.crop
+                            if golden { slot = 6 + f.crop }
+                            u[slot] = u[slot] + 1
+                            m.load = m.load + 1
+                        }
+                        fell = fell + 1
+                    }
+                }
+                k = k + 1
+            }
+        }
+        j = j + 1
+    }
+    m.seen_cut = fell
+    return fell
+}
+
+// The load poured out and paid for: what it fetched.
+unload(m: *Machine, l: *Ledger) -> float {
+    paid = rules.sell_units(l, m.units)
+    k = 0
+    while k < 16 {
+        (m.units as int[])[k] = 0
+        k = k + 1
+    }
+    m.load = 0
+    return paid
+}
+
+full(m: *Machine) -> bool { return m.load >= m.cap }
+
+// A frame: the body placed, the reel turned, the arm swung.
+update(m: *Machine, delta: float) {
+    m.reel = m.reel + delta * (1.0 + speed(m) * 0.8)
+    want = 0.0
+    if m.pouring > 0.0 { want = 1.0 }
+    m.arm_out = m.arm_out + (want - m.arm_out) * clampf(delta * 2.5, 0.0, 1.0)
+    if m.pouring > 0.0 { m.pouring = m.pouring - delta }
+    place_body(m)
+}
+
+// Where the arm's spout is, for the pour.
+spout(m: *Machine) -> Vec3 {
+    a = 1.5708 * (1.0 - m.arm_out)
+    local = core.vec3(0.0 - 0.9 - cos(a) * 4.35, 2.15, 1.6 + sin(a) * 4.35)
+    return world(m, local)
+}

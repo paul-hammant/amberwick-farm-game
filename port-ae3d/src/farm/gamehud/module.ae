@@ -34,6 +34,9 @@ struct GameHud {
     banner_title: string
     banner_words: string
     banner_t: float
+    machine_title: string      // the machine's load bar: "TRAILER", or "" for none
+    machine_load: int
+    machine_cap: int
 }
 
 game_hud() -> *GameHud {
@@ -51,6 +54,9 @@ game_hud() -> *GameHud {
     g.banner_title = ""
     g.banner_words = ""
     g.banner_t = 10.0
+    g.machine_title = ""
+    g.machine_load = 0
+    g.machine_cap = 1
     return g
 }
 
@@ -66,6 +72,14 @@ banner(g: *GameHud, title: string, words: string) {
     g.banner_title = string.copy(title)
     g.banner_words = string.copy(words)
     g.banner_t = 0.0
+}
+
+// While driving: the trailer's or the tank's load.
+machine(g: *GameHud, title: string, load: int, cap: int) {
+    if title != g.machine_title { g.machine_title = string.copy(title) }
+    g.machine_load = load
+    g.machine_cap = cap
+    if g.machine_cap < 1 { g.machine_cap = 1 }
 }
 
 next_goal(g: *GameHud, text: string, ready: bool) {
@@ -134,6 +148,8 @@ draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: stri
     if g.toast_t > 2.8 { toast_alpha = (3.5 - g.toast_t) / 0.7 }
     toast_w = 0.0
     if show_toast { toast_w = hud.measure_width(ui, g.toast, 20.0 * k) / k + 40.0 }
+    machine_share = (g.machine_load as float) / (g.machine_cap as float)
+    if machine_share > 1.0 { machine_share = 1.0 }
     // the level, top left
     need = rules.xp_for_level(l.level)
     xp_share = (l.xp as float) / (need as float)
@@ -182,6 +198,24 @@ draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: stri
                 panel(18.0, 80.0, 214.0 * share, 9.0) {
                     radius(4.5)
                     fill(bar_colour)
+                }
+            }
+            // a machine's load, over the money
+            if g.machine_title != "" {
+                panel(18.0, sh - 176.0, 250.0, 50.0) {
+                    radius(12.0)
+                    fill(glass)
+                    stroke(1.0, rim)
+                    text(16.0, 9.0, 12.0, g.machine_title) { colour(dim) }
+                    text(234.0, 9.0, 12.0, "${rules.dollars(g.machine_load as float)} / ${rules.dollars(g.machine_cap as float)}") { right() colour(cream) }
+                    panel(16.0, 30.0, 218.0, 9.0) {
+                        radius(4.5)
+                        fill(hud.rgba(1.0, 1.0, 1.0, 0.12))
+                    }
+                    panel(16.0, 30.0, 218.0 * machine_share, 9.0) {
+                        radius(4.5)
+                        fill(gold)
+                    }
                 }
             }
             // the dot in the middle

@@ -470,6 +470,37 @@ sell_sack(l: *Ledger) -> float {
     return paid
 }
 
+// A machine's load (units: per crop plain, then golden, as the sack's)
+// sold: what it paid.
+sell_units(l: *Ledger, units: ptr) -> float {
+    u = units as int[]
+    v = 0.0
+    n = 0
+    c = 0
+    while c < CROPS {
+        p = crop_price(l, c)
+        v = v + (u[c] as float) * p + (u[6 + c] as float) * p * GOLDEN_MUL
+        n = n + u[c] + u[6 + c]
+        c = c + 1
+    }
+    if n == 0 { return 0.0 }
+    l.sales = l.sales + 1
+    _ups = earn(l, v)
+    return v
+}
+
+units_value(l: *Ledger, units: ptr) -> float {
+    u = units as int[]
+    v = 0.0
+    c = 0
+    while c < CROPS {
+        p = crop_price(l, c)
+        v = v + (u[c] as float) * p + (u[6 + c] as float) * p * GOLDEN_MUL
+        c = c + 1
+    }
+    return v
+}
+
 spend(l: *Ledger, amount: float) -> bool {
     if amount > l.money { return false }
     l.money = l.money - amount

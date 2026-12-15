@@ -177,6 +177,38 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
 - Shots: shots/d-valley, d-windmill, d-pond, d-village.
 - Vulkan 120 fps in the yard; OpenGL 25 (unchanged, ENGINE_GAPS.md 4).
 
+## Phase 6: machines (done)
+
+- `farm.machines`: the tractor and the combine are cars of `ae3d.vehicle`
+  in the engine's loop (`ae3d.car`): a dynamic chassis on the physics
+  heightfield, four sprung wheels (the GT's corners moved to where a
+  tractor's small front and big rear wheels are), an engine and gears, a
+  governor holding a farm pace (7 m/s, 9.8 with the Tractor Engine; the
+  combine 5.2), S from rest is reverse, Space brakes. The fixed step is
+  240 Hz. The voxel bodies are kept parts placed on the chassis every frame.
+- The tractor: red, a glazed cab with a roof light, an exhaust stack, a
+  front cutter (3 m, 5 m with the Wide Cutter) and a towed trailer whose
+  heap rises as it fills (6,000; 12,000). Without the Grain Hopper half of
+  what it cuts falls loose; with it, everything is kept and the trailer
+  empties itself when parked by the farm trailer.
+- The combine: green, a 6 m yellow header (9 m) with a turning reel, a high
+  glazed cab, a tank whose heap shows (18,000; 30,000), straw rows laid
+  behind (a ribbon following its chute), and an unloading arm that swings
+  out over the trailer and pours.
+- Both cut with an `overlap.box` across their front, bend the crop with a
+  pusher, are heard (a synth diesel, pitch and throat with the load).
+- E at a machine climbs in; E climbs down beside the cab; E by the farm
+  trailer with a load unloads and sells it. V: chase camera (smoothed, slid
+  in front of anything solid between it and the machine), cab view, high
+  camera. HUD: the trailer's or tank's load bar.
+- Demos: `AMBERWICK_DEMO=7` climbs into the machine in front and drives
+  ahead; `=8` loads the combine's tank and unloads it at the trailer.
+  `AMBERWICK_TRACTOR`, `_COMBINE`, `_COMBINE_YAW` place them;
+  `AMBERWICK_DRIVE_LOG=1` prints the drive.
+- Shots: shots/m-tractor (mowing the home field), m-parked, m-unload.
+- To check by hand: the driving feel; the engine's sound.
+
 ## Next
 
-Phase 6: the tractor and the combine.
+Phase 7: life (chickens and eggs, cows and milk, the dog, sheep, ducks,
+horses, a cat, crows and the scarecrow, wildlife, beehives).
