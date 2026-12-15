@@ -475,10 +475,11 @@ props(e: *Engine) -> *VoxModel {
         box(24.0, 0.62, 0.0 - 12.9, 1.0, 0.6, 0.7, HAY)
         box(25.1, 0.62, 0.0 - 12.9, 1.0, 0.6, 0.7, HAY)
 
-        // ---- the laundry line (-27,-2) to (-27,8); its cloths move, so they are not here
-        box(0.0 - 27.0, 0.0, 0.0 - 2.0, 0.14, 2.3, 0.14, WOOD)
-        box(0.0 - 27.0, 0.0, 8.0, 0.14, 2.3, 0.14, WOOD)
-        box(0.0 - 27.0, 2.2, 3.0, 0.05, 0.05, 10.2, 0xe8e0cc)
+        // ---- the laundry line (-27.5,-11) to (-27.5,-1), west of the house; the
+        // original's ran through the tool shed. Its cloths move (farm.dressing).
+        box(0.0 - 27.5, land.ground_at(0.0 - 27.5, 0.0 - 11.0), 0.0 - 11.0, 0.14, 2.3, 0.14, WOOD)
+        box(0.0 - 27.5, land.ground_at(0.0 - 27.5, 0.0 - 1.0), 0.0 - 1.0, 0.14, 2.3, 0.14, WOOD)
+        box(0.0 - 27.5, land.ground_at(0.0 - 27.5, 0.0 - 6.0) + 2.2, 0.0 - 6.0, 0.05, 0.05, 10.2, 0xe8e0cc)
     }
 }
 

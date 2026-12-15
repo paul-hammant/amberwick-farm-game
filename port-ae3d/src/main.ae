@@ -39,6 +39,8 @@ import farm.player
 import farm.controls
 import farm.uses
 import farm.meadow
+import farm.dressing
+import farm.dressing (Dressing)
 import farm.meadow (Meadow)
 import farm.uses (Uses)
 import farm.scythe
@@ -94,6 +96,7 @@ struct Farm {
     field_at: int       // the field stood in, or -1
     scene: ptr          // *Scenery: the mills, the village, the pond
     meadow: ptr         // *Meadow: the short grass near the farmer, or null
+    dressing: ptr       // *Dressing: the gates, laundry, smoke and vane, or null
     tractor: ptr        // *Machine, once bought
     combine: ptr
     driving: ptr        // *Machine being driven, or null
@@ -188,6 +191,7 @@ start(state: ptr, go: *GameObject) {
     if !debug.skipped("trees") { _n = nature.nature(e) }
     if !debug.skipped("scenery") { f.scene = scenery.scenery(e) as ptr }
     if !debug.skipped("meadow") && !debug.skipped("lanes") { f.meadow = meadow.meadow(e) as ptr }
+    if !debug.skipped("yard") { f.dressing = dressing.dressing(e) as ptr }
     f.ledger = rules.ledger() as ptr
     l = f.ledger as *Ledger
     if debug.all_unlocked() { rules.unlock_all(l) }
@@ -1029,6 +1033,12 @@ update(state: ptr, go: *GameObject, delta: float) {
         _saved = save_game(f, e)
     }
     finale.update(f.finale as *Finale, delta, f.won, f.hour)
+    if f.dressing != null {
+        // the gates open for the farmer on foot, or for the machine he drives
+        who = engine.engine_camera(e).position
+        if f.driving != null { who = machines.position(f.driving as *Machine) } else if f.player != null { who = player.feet(f.player as *Player) }
+        dressing.update(f.dressing as *Dressing, e, delta, l, who, (f.day as *Daytime).rain)
+    }
     uses.refresh(f.uses as *Uses, l, fishing.active(f.fishing as *Fishing))
     if l.grow_days > 0.0 { l.grow_days = l.grow_days - delta / 1020.0 }
     if input.pressed(keys, "daylook") { daytime.next_look(d) }

@@ -1,0 +1,272 @@
+// The yard's set dressing that moves (PROMPT.md, the farm and the world):
+// the gates in the fences' gaps, the laundry on its line, smoke from the
+// farmhouse chimney and the weather vane on the barn. Numbers from the
+// original (src/world/props.js, buildings.js, worldcore.js).
+//
+// - Gates: a leaf across every gap. The yard's and the pasture's swing open
+//   as the farmer, or the machine he drives, comes within 9 m. A field's
+//   stays shut until the field is bought, then swings open for good.
+// - Laundry: five cloths, each a grid that bends in the one wind (SWAY_CLOTH).
+// - Smoke: the farmhouse chimney, day and night, thinner in the rain.
+// - Vane: its arrow eased round to point where the wind comes from.
+
+import std.list
+import std.math (sin, cos, atan2, sqrt)
+import ae3d.core
+import ae3d.engine
+import ae3d.particles
+import ae3d.core (Vec3, Model)
+import ae3d.engine (Engine)
+import ae3d.particles (Emitter)
+import farm.vox
+import farm.vox (VoxModel)
+import farm.land
+import farm.rules
+import farm.rules (Ledger)
+
+extern calloc(count: int, size: int) -> ptr
+
+exports (Dressing, dressing, update, gate_open, GATES, YARD_GATES, OPEN_ANGLE, NEAR, field_gate)
+
+// The gates: the yard's six mouths, the pasture's, then the six fields'
+// (in the fields' order, rules.field_*).
+const YARD_GATES = 7
+const GATES = 13
+const NEAR = 9.0
+const OPEN_ANGLE = 1.35
+const SWING_RATE = 5.0
+
+const RAIL = 0x8a6a45
+const RAIL_LIGHT = 0xa08663
+const HINGE = 0x66492f
+const IRON = 0x5c5c55
+const GOLD = 0xc9a227
+
+struct Dressing {
+    gates: ptr          // list of *VoxModel, one leaf each, kept for moving
+    hinge: ptr          // float[GATES * 3]: hinge x, z, the shut leaf's yaw
+    open: ptr           // float[GATES]: 0 shut .. 1 open
+    smoke: ptr          // *Emitter
+    vane: ptr           // *VoxModel
+    vane_at: Vec3
+    vane_yaw: float
+    placed: bool        // every gate put where it stands, once
+}
+
+// Gate `k`'s gap: its centre, its width, and whether it runs along x.
+gap(k: int) -> (float, float, float, bool) {
+    match k {
+        0 -> { return 0.0 - 4.0, 0.0 - 27.0, 3.0, true }
+        1 -> { return 0.0 - 20.0, 0.0 - 27.0, 3.0, true }
+        2 -> { return 2.0, 27.0, 3.0, true }
+        3 -> { return 0.0 - 12.0, 27.0, 3.0, true }
+        4 -> { return 31.0, 14.0, 6.0, false }
+        5 -> { return 0.0 - 31.0, 10.0, 3.0, false }
+        6 -> { return 0.0 - 18.0, 62.0, 3.6, true }
+        7 -> { return 34.0, 14.0, 6.0, false }
+        8 -> { return 0.0 - 4.0, 0.0 - 46.0, 3.6, true }
+        9 -> { return 96.0, 4.0, 3.6, false }
+        10 -> { return 44.0, 75.0, 3.6, false }
+        11 -> { return 0.0 - 50.0, 28.0, 3.6, false }
+        _ -> { return 0.0 - 62.0, 0.0 - 70.0, 3.6, false }
+    }
+}
+
+// The field gate `k` is the gate of, or -1 for the yard's and the pasture's.
+field_gate(k: int) -> int {
+    if k < YARD_GATES { return 0 - 1 }
+    return k - YARD_GATES
+}
+
+// A leaf `len` long along local +x from its hinge at the origin: two rails,
+// a brace, the hinge post and a latch post.
+leaf(e: *Engine, name: string, len: float) -> *VoxModel {
+    return vox.model(e, name) {
+        keep()
+        box(0.06, 0.0, 0.0, 0.14, 1.25, 0.14, HINGE)
+        box(len * 0.5, 0.15, 0.0, len, 0.12, 0.08, RAIL)
+        box(len * 0.5, 0.95, 0.0, len, 0.12, 0.08, RAIL_LIGHT)
+        box(len * 0.5, 0.55, 0.0, len * 0.5, 0.1, 0.07, RAIL)
+        // the brace corner to corner, from the hinge's foot to the latch's top
+        box_rot(len * 0.5, 0.61, 0.0, sqrt(len * len + 0.64), 0.09, 0.06, RAIL, 0.0, 0.0, atan2(0.8, len))
+        box(len - 0.06, 0.1, 0.0, 0.1, 1.0, 0.1, RAIL_LIGHT)
+    }
+}
+
+// The model turned so its local +x lies along (ax, az).
+yaw_along(ax: float, az: float) -> float { return atan2(0.0 - az, ax) }
+
+// A cloth 1.15 m by 1.45 m hanging from its origin on the line, a grid of
+// 6 by 8 for the wind to bend.
+cloth(r: float, g: float, b: float) -> *Model {
+    mesh = core.mesh_create()
+    n = core.vec3(0.0, 0.0, 1.0)
+    j = 0
+    while j <= 8 {
+        i = 0
+        while i <= 6 {
+            u = (i as float) / 6.0
+            v = (j as float) / 8.0
+            _v = core.mesh_push_vertex(mesh, core.vec3((u - 0.5) * 1.15, 0.0 - v * 1.45, 0.0), u, v, n)
+            i = i + 1
+        }
+        j = j + 1
+    }
+    j = 0
+    while j < 8 {
+        i = 0
+        while i < 6 {
+            a = j * 7 + i
+            core.mesh_push_triangle(mesh, a, a + 1, a + 8)
+            core.mesh_push_triangle(mesh, a, a + 8, a + 7)
+            i = i + 1
+        }
+        j = j + 1
+    }
+    m = core.model_new()
+    core.model_set_mesh(m, mesh)
+    core.model_matte(m, r, g, b)
+    core.model_set_double_sided(m, true)
+    core.model_set_sway(m, core.SWAY_CLOTH, 1.0, 1.45)
+    core.model_recalculate_bounds(m)
+    return m
+}
+
+hex_r(h: int) -> float { return ((h / 65536) % 256) as float / 255.0 }
+hex_g(h: int) -> float { return ((h / 256) % 256) as float / 255.0 }
+hex_b(h: int) -> float { return (h % 256) as float / 255.0 }
+
+dressing(e: *Engine) -> *Dressing {
+    d = heap.new(Dressing)
+    d.gates = list.list_new()
+    d.hinge = calloc(GATES * 3, 8)
+    d.open = calloc(GATES, 8)
+    hinge = d.hinge as float[]
+    k = 0
+    while k < GATES {
+        cx, cz, w, along_x = gap(k)
+        ax = 0.0
+        az = 1.0
+        if along_x {
+            ax = 1.0
+            az = 0.0
+        }
+        // hinged at one end of the gap, reaching nearly to the other
+        hinge[k * 3] = cx - ax * w * 0.5
+        hinge[k * 3 + 1] = cz - az * w * 0.5
+        hinge[k * 3 + 2] = yaw_along(ax, az)
+        list.list_add_raw(d.gates, leaf(e, "Gate ${k}", w - 0.12) as ptr)
+        k = k + 1
+    }
+
+    // the laundry: five cloths on the line at x -27.5, from z -11 to -1
+    y0 = land.ground_at(0.0 - 27.5, 0.0 - 6.0)
+    colours = calloc(5, 4) as int[]
+    colours[0] = 0xf2eee2
+    colours[1] = 0xc8d8e8
+    colours[2] = 0xe8c8c8
+    colours[3] = 0xf2eee2
+    colours[4] = 0xd8e8c8
+    i = 0
+    while i < 5 {
+        c = colours[i]
+        m = cloth(hex_r(c), hex_g(c), hex_b(c))
+        core.model_set_position(m, 0.0 - 27.5, y0 + 2.15, 0.0 - 10.2 + (i as float) * 2.1)
+        // across the line: the cloth's face to the east and west
+        core.model_set_rotation(m, core.quat_rotate(1.5708, core.vec3(0.0, 1.0, 0.0)))
+        engine.engine_add_model(e, m)
+        i = i + 1
+    }
+    free(colours as ptr)
+
+    // the smoke from the farmhouse chimney's top
+    hy = land.ground_at(0.0 - 18.0, 0.0 - 12.0)
+    d.smoke = particles.emitter(e, 400) {
+        gpu(true)
+        position(0.0 - 21.4, hy + 6.4, 0.0 - 13.6)
+        disc(0.15)
+        direction(0.0, 1.0, 0.0, 12.0)
+        rate(6.5)
+        speed(0.5, 0.8)
+        life(4.4, 6.4)
+        gravity(0.0, 0.12, 0.0)
+        drag(0.1)
+        wind(0.6)
+        turbulence(0.25, 0.8)
+        size_over_life(0.0, 0.55)
+        size_over_life(1.0, 3.1)
+        colour_over_life(0.0, 0.62, 0.60, 0.57, 0.0)
+        colour_over_life(0.12, 0.64, 0.62, 0.59, 0.55)
+        colour_over_life(0.6, 0.72, 0.70, 0.67, 0.30)
+        colour_over_life(1.0, 0.80, 0.78, 0.74, 0.0)
+        blend(core.BLEND_ALPHA)
+        soft(0.6)
+        sorted(true)
+    } as ptr
+
+    // the weather vane on the barn's ridge, half again its model's size
+    ridge = land.ground_at(14.0, 0.0 - 11.0) + 6.5
+    d.vane_at = core.vec3(18.5, ridge - 0.1, 0.0 - 11.0)
+    d.vane = vox.model(e, "Weather vane") {
+        keep()
+        box(0.0, 0.0, 0.0, 0.12, 2.25, 0.12, IRON)
+        // the arrow along +x, its head toward the wind, the fin behind
+        box(0.15, 1.7, 0.0, 1.35, 0.09, 0.09, IRON)
+        box_rot(0.85, 1.745, 0.0, 0.3, 0.09, 0.09, IRON, 0.0, 0.0, 0.0 - 0.6)
+        box_rot(0.85, 1.655, 0.0, 0.3, 0.09, 0.09, IRON, 0.0, 0.0, 0.6)
+        box(0.0 - 0.52, 1.5, 0.0, 0.75, 0.51, 0.06, IRON)
+        // the gold ball on top
+        box(0.0, 2.25, 0.0, 0.3, 0.3, 0.3, GOLD)
+    } as ptr
+    d.vane_yaw = 0.0
+    return d
+}
+
+// Whether gate `k` wants to be open: a field's once the field is bought,
+// the others while the farmer (or his machine) at `who` is within NEAR.
+gate_open(k: int, l: *Ledger, wx: float, wz: float) -> bool {
+    f = field_gate(k)
+    if f >= 0 { return rules.field_owned(l, f) }
+    cx, cz, _w, _along = gap(k)
+    dx = wx - cx
+    dz = wz - cz
+    return dx * dx + dz * dz < NEAR * NEAR
+}
+
+// A frame: the gates toward open or shut, the vane into the wind, the
+// smoke thinner while it rains (`wet`, 0..1).
+update(d: *Dressing, e: *Engine, delta: float, l: *Ledger, who: Vec3, wet: float) {
+    open = d.open as float[]
+    hinge = d.hinge as float[]
+    step = delta * SWING_RATE
+    if step > 1.0 { step = 1.0 }
+    k = 0
+    while k < GATES {
+        want = 0.0
+        if gate_open(k, l, who.x, who.z) { want = 1.0 }
+        before = open[k]
+        open[k] = open[k] + (want - open[k]) * step
+        if open[k] - before > 0.0001 || before - open[k] > 0.0001 || !d.placed {
+            hx = hinge[k * 3]
+            hz = hinge[k * 3 + 1]
+            at = core.vec3(hx, land.ground_at(hx, hz), hz)
+            q = core.quat_rotate(hinge[k * 3 + 2] + open[k] * OPEN_ANGLE, core.vec3(0.0, 1.0, 0.0))
+            vox.place(list.list_get_raw(d.gates, k) as *VoxModel, at, q)
+        }
+        k = k + 1
+    }
+    // the arrow points where the wind comes from
+    wind = engine.engine_wind_direction(e)
+    target = yaw_along(0.0 - wind.x, 0.0 - wind.z)
+    dy = target - d.vane_yaw
+    while dy > 3.14159 { dy = dy - 6.28318 }
+    while dy < 0.0 - 3.14159 { dy = dy + 6.28318 }
+    ease = delta * 1.5
+    if ease > 1.0 { ease = 1.0 }
+    d.vane_yaw = d.vane_yaw + dy * ease
+    d.placed = true
+    vox.place(d.vane as *VoxModel, d.vane_at, core.quat_rotate(d.vane_yaw, core.vec3(0.0, 1.0, 0.0)))
+    rate = 6.5
+    if wet > 0.55 { rate = 2.0 }
+    particles.set_rate(d.smoke as *Emitter, rate)
+}

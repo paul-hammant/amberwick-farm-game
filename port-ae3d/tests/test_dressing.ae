@@ -1,0 +1,57 @@
+// The yard's gates (farm.dressing): which want to be open. A field's gate
+// opens when the field is bought and stays open; the yard's and the
+// pasture's open while the farmer, or the machine he drives, is within 9 m.
+// The gates are numbered as dressing.gap has them: the yard's six mouths,
+// the pasture's, then the six fields' in the fields' order.
+
+import std.spec
+import farm.rules
+import farm.dressing
+
+const EAST_MOUTH = 4        // the yard's east mouth, (31, 14), 6 m wide
+const PASTURE = 6           // the cow pasture's, (-18, 62)
+const HOME_GATE = 7         // the home wheat's, owned from the start
+const BARLEY_GATE = 8       // the barley's, (-4, -46)
+
+gates(fw: @keep ptr) {
+    spec.describe(fw, "which gates are open") {
+        l = rules.ledger()
+        spec.it("thirteen gates, seven of them the yard's and the pasture's") callback {
+            spec.assert_eq(dressing.GATES, 13, "gates")
+            spec.assert_eq(dressing.YARD_GATES, 7, "yard gates")
+        }
+        spec.it("the yard's east mouth opens for the farmer 8 m off") callback {
+            spec.assert_true(dressing.gate_open(EAST_MOUTH, l, 23.0, 14.0), "open at 8 m")
+        }
+        spec.it("and is shut when he is 10 m off") callback {
+            spec.assert_false(dressing.gate_open(EAST_MOUTH, l, 21.0, 14.0), "open at 10 m")
+        }
+        spec.it("the pasture's opens for him close by") callback {
+            spec.assert_true(dressing.gate_open(PASTURE, l, 0.0 - 18.0, 58.0), "open at 4 m")
+        }
+        spec.it("the home field's is open: it is the farm's from the start") callback {
+            spec.assert_true(dressing.gate_open(HOME_GATE, l, 500.0, 500.0), "the home gate far off")
+        }
+        spec.it("an unbought field's stays shut, even with the farmer at it") callback {
+            spec.assert_false(dressing.gate_open(BARLEY_GATE, l, 0.0 - 4.0, 0.0 - 45.0), "the barley's, unbought")
+        }
+        l.money = 5000.0
+        _b = rules.buy(l, rules.shop_row("field:barley"))
+        spec.it("bought, it opens, and stays open with nobody near") callback {
+            spec.assert_true(dressing.gate_open(BARLEY_GATE, l, 0.0 - 4.0, 0.0 - 45.0), "the barley's, bought, near")
+            spec.assert_true(dressing.gate_open(BARLEY_GATE, l, 500.0, 500.0), "the barley's, bought, far")
+        }
+        spec.it("each field's gate is its own field's") callback {
+            spec.assert_eq(dressing.field_gate(HOME_GATE), 0, "the home gate's field")
+            spec.assert_eq(dressing.field_gate(BARLEY_GATE), 1, "the barley gate's field")
+            spec.assert_eq(dressing.field_gate(EAST_MOUTH), 0 - 1, "the east mouth's field")
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the yard's gates (farm.dressing)")
+    gates(fw)
+    return spec.run_summary(fw)
+}

@@ -1,3 +1,6 @@
 [submodule "port-ae3d/ext/ae3d"]
 	path = port-ae3d/ext/ae3d
 	url = /Users/paul/scm/ae3d
+[submodule "port-ae3d/ext/aether"]
+	path = port-ae3d/ext/aether
+	url = /Users/paul/scm/aether
