@@ -417,6 +417,13 @@ missing.
   right button, and the T key's action had the same name. Renamed "daylook".
 - AMBERWICK_MONEY=n starts a new farm with n dollars.
 
+- On OpenGL the hens were not drawn, nor the cows from inside their pasture,
+  and the horses showed as one dark triangle across the sky from the yard:
+  the farm added each flock's models to the world before ae3d.creatures made
+  them instanced, which the OpenGL renderer does not pick up
+  (ENGINE_GAPS.md #8). They are added after now, and the scythe has its own
+  lens back (#5 was this). `AMBERWICK_HIDE=hens,...` hides kinds of animal.
+
 ## Tests (2026-12-15)
 
 Every suite in tests/ is a `std.spec` suite; `./run_tests.sh` builds and runs

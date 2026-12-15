@@ -28,6 +28,7 @@
 
 import std.list
 import std.string
+import std.os
 import ae3d.core
 import ae3d.core (Pusher)
 import ae3d.engine
@@ -124,7 +125,8 @@ face(mesh: ptr, x: float, y: float, z: float, hx: float, hy: float, hz: float, n
     core.mesh_push_triangle(mesh, b, b + 2, b + 3)
 }
 
-// A model of the mesh, in one colour (sRGB hex), drawn in the engine.
+// A model of the mesh, in one colour (sRGB hex). Not yet in the world: a
+// flock's are added once the flock has made them instanced (add_flock).
 shape(e: *Engine, mesh: @keep ptr, hex: int) -> *Model {
     m = core.model_new()
     core.model_set_mesh(m, mesh)
@@ -133,7 +135,6 @@ shape(e: *Engine, mesh: @keep ptr, hex: int) -> *Model {
     b = vox.channel(hex, 0)
     core.model_matte(m, r, g, b)
     core.model_set_double_sided(m, true)
-    engine.engine_add_model(e, m)
     return m
 }
 
@@ -307,6 +308,24 @@ nearest(f: *Flock, x: float, z: float) -> float {
     return best
 }
 
+add_flock(e: *Engine, f: ptr) {
+    k = 0
+    while k < creatures.part_count(f as *Flock) {
+        engine.engine_add_model(e, creatures.part_model(f as *Flock, k))
+        k = k + 1
+    }
+}
+
+hide_kind(f: ptr, name: string) {
+    hidden = os.getenv("AMBERWICK_HIDE")
+    if hidden == null || string.contains(hidden, name) != 1 { return }
+    k = 0
+    while k < creatures.part_count(f as *Flock) {
+        creatures.part_model(f as *Flock, k).visible = false
+        k = k + 1
+    }
+}
+
 // Every one of flock `f` inside `reach` of (x, z) pushed `share` of the way
 // out of it, or (`whole`) to 0.4 m past it.
 shove_out(f: *Flock, x: float, z: float, reach: float, whole: bool, share: float) {
@@ -380,6 +399,35 @@ life(e: *Engine, u: *Usables, farmer: *Pusher) -> *Life {
     w.fish_t = 2.0
     w.dodge_push = list.list_new()
     w.dodge_threats = list.list_new()
+    // Every flock's models into the world now they are instanced: added
+    // before, OpenGL draws them as one plain copy each, the hens not at all
+    // and a horse as a triangle across the sky (ENGINE_GAPS.md #8).
+    add_flock(e, w.hens)
+    add_flock(e, w.cows)
+    add_flock(e, w.dog)
+    add_flock(e, w.sheep)
+    add_flock(e, w.ducks)
+    add_flock(e, w.horses)
+    add_flock(e, w.crows)
+    add_flock(e, w.circlers)
+    add_flock(e, w.butterflies)
+    add_flock(e, w.rabbits)
+    add_flock(e, w.birds)
+    add_flock(e, w.bees)
+    // AMBERWICK_HIDE=hens,cows,...: those kinds not drawn (they still move),
+    // to find which one a drawing fault is in
+    hide_kind(w.hens, "hens")
+    hide_kind(w.cows, "cows")
+    hide_kind(w.dog, "dog")
+    hide_kind(w.sheep, "sheep")
+    hide_kind(w.ducks, "ducks")
+    hide_kind(w.horses, "horses")
+    hide_kind(w.crows, "crows")
+    hide_kind(w.circlers, "circlers")
+    hide_kind(w.butterflies, "butterflies")
+    hide_kind(w.rabbits, "rabbits")
+    hide_kind(w.birds, "birds")
+    hide_kind(w.bees, "bees")
     return w
 }
 
@@ -425,6 +473,7 @@ hens(e: *Engine, w: *Life, farmer: *Pusher) {
     eggs = shape(e, em, 0xf8f0dc)
     core.model_set_emissive(eggs, 1.0, 0.9, 0.6, 0.25)
     _i = core.model_enable_instancing(eggs, EGGS)
+    engine.engine_add_model(e, eggs)
     k = 0
     while k < EGGS {
         core.model_set_instance_transform(eggs, k, core.vec3(0.0, 0.0 - 50.0, 0.0), core.vec3(1.0, 1.0, 1.0), core.quat_from_euler(0.0, 0.0, 0.0))
@@ -791,6 +840,7 @@ wildlife(e: *Engine, w: *Life) {
     blk(fm, 0.0, 0.0, 0.0, 0.08, 0.14, 0.42)
     blk(fm, 0.0, 0.0, 0.0 - 0.25, 0.03, 0.16, 0.1)
     w.fish = shape(e, fm, 0x8a8a70) as ptr
+    engine.engine_add_model(e, w.fish as *Model)
     core.model_set_position(w.fish as *Model, 0.0, 0.0 - 50.0, 0.0)
 }
 

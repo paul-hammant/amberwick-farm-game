@@ -52,30 +52,14 @@ the GPU. Workaround: none yet; Vulkan is the default.
 To see it: `AE3D_API=opengl AE3D_PERF=1 ./build/amberwick` against
 `AMBERWICK_CROP_HOOKS=0`.
 
-## 5. A view-model's foreground lens hides distant creatures
+## 5. A view-model's foreground lens hides distant creatures (not the lens: #8)
 
-With `viewmodel.lens(62.0, 0.02)` (ae3d.viewmodel, which calls
-`core.camera_set_foreground_lens`), the flocks of `ae3d.creatures` more than
-some 15-20 m away are not drawn, on Vulkan and OpenGL alike: the cows in their
-pasture and the horses in their paddock vanish from a first-person view while
-the fences round them draw. Near ones (the hens round the player) still show.
-Without the lens call they all draw, and the held scythe draws at the
-camera's own field of view. Logged positions confirm the creatures are where
-they should be; only their drawing goes.
-
-To see it: `examples/creatures.ae` with a `viewmodel.viewmodel(e) { lens(62.0,
-0.02) hold(some_model) }` added and the camera 25 m from the sheep.
-
-Workaround: no `lens()` (the port's scythe uses the camera's lens;
-`AMBERWICK_LENS=1` puts it back to show the fault).
-
-Still open after the workaround (three tries: no lens, frustum culling off,
-hiding the view-model): from inside the cows' pasture, at (-6, 64) looking
-at the herd 18 m off at (-15, 80), the cows are not drawn while the scythe is
-held; hiding the view-model (`AMBERWICK_NO_SCYTHE=1`) shows them, and so does
-the fly camera at the same spot. From outside the pasture (at (-15, 52)),
-scythe held, they draw. `AMBERWICK_FRUSTUM=0` turns the engine's frustum
-culling off and does not bring them back, so it is not the sphere cull.
+What looked like the lens hiding the cows and horses was #8: the farm added
+its flocks' models to the world before `ae3d.creatures` made them instanced,
+and the view-model's lens only changed which frames showed it. With the
+models added after, the cows draw from inside the pasture with the scythe's
+own lens on both renderers (shots/cows-pasture-lens-*.png), so the scythe has
+its lens back (`AMBERWICK_LENS=0` takes it away).
 
 ## 6. The engine's own input bindings are not exported
 
@@ -105,4 +89,23 @@ ae3d builds on it.
 - **In aephysics:** keep one. The second looks like the intended one (the
   comment above `link_dofs` says a floating root's 6 come first), but
   callers at lines 1519, 1977, 2194 and 2225 have been running the first.
+
+## 8. OpenGL does not see instancing turned on after a model is added
+
+A model added to a running engine (`engine.engine_add_model`) and only then
+made instanced (`core.model_enable_instancing`, which `creatures.herd` and
+`creatures.flock` do to the model they are given) is drawn wrong by the
+OpenGL renderer: the hens not at all, the four horses as one dark triangle
+across the sky from the yard, the cows not from inside their pasture. Vulkan
+draws them right. Turning ranged instance uploads off changes nothing.
+ae3d's own examples/creatures.ae adds its flocks' models after making the
+flocks, which is why it draws on both.
+
+- **Workaround:** farm.life's `shape()` no longer adds its model; `life()`
+  adds every flock's models once all the flocks are made, and the eggs once
+  they are instanced. `AMBERWICK_HIDE=hens,horses,...` hides kinds of animal,
+  which is how the triangle was traced to the horses.
+- **In ae3d:** the GL backend could notice a model's instancing turned on
+  after it was added (as Vulkan does), or `model_enable_instancing` on an
+  added model could say so; docs/creatures.md could say the order matters.
 
