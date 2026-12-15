@@ -183,6 +183,8 @@ start(state: ptr, go: *GameObject) {
     f.ledger = rules.ledger() as ptr
     l = f.ledger as *Ledger
     if debug.all_unlocked() { rules.unlock_all(l) }
+    // AMBERWICK_MONEY=n: a new farm with n dollars in the purse
+    if core.env_int("AMBERWICK_MONEY", 0) > 0 { l.money = core.env_int("AMBERWICK_MONEY", 0) as float }
     if f.demo == 2 {
         _g = rules.add_grain(l, 188, false)
         _o = rules.add_grain(l, 2, true)
@@ -293,7 +295,7 @@ start(state: ptr, go: *GameObject) {
     input.bind_key(keys, "skills", platform.KEY_TAB)
     input.bind_key(keys, "journal", platform.KEY_J)
     input.bind_key(keys, "camera", platform.KEY_V)
-    input.bind_key(keys, "look", platform.KEY_T)
+    input.bind_key(keys, "daylook", platform.KEY_T)
     input.bind_axis(keys, "drive", platform.KEY_W, platform.KEY_S)
     input.bind_axis(keys, "steer", platform.KEY_D, platform.KEY_A)
     input.bind_key(keys, "brake", platform.KEY_SPACE)
@@ -1060,7 +1062,7 @@ update(state: ptr, go: *GameObject, delta: float) {
     usable.action_enabled(f.bell_use, rules.owns(l, "bell"))
     usable.action_enabled(f.fish_use, rules.owns(l, "rod") && !fishing.active(f.fishing as *Fishing))
     if l.grow_days > 0.0 { l.grow_days = l.grow_days - delta / 1020.0 }
-    if input.pressed(keys, "look") { daytime.next_look(d) }
+    if input.pressed(keys, "daylook") { daytime.next_look(d) }
     raining = daytime.raining(d)
     harvest.grow(h, f.fields, delta, raining, rules.grow_mul(l), rules.golden_odds(l))
     indoors = false

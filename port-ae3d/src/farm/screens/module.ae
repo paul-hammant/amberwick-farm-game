@@ -430,6 +430,17 @@ open_journal(sc: *Screens, e: *Engine) { open_menu(e, sc.journal as *Menu, sc.jo
 
 is_open(e: *Engine) -> bool { return menu.is_open(engine.engine_menus(e)) }
 
+// A menu's clicks count only while it is the one on top: the engine clears
+// a menu's flags each frame only while it is open, so a button clicked on
+// the frame its menu was closed (New Game, Continue) would otherwise stay
+// clicked for good, and close every menu opened after it.
+clicked(menus: *MenuStack, m: *Menu, id: int) -> bool { return menu.top(menus) == m && menu.activated(m, id) }
+altered(menus: *MenuStack, m: *Menu, id: int) -> bool { return menu.top(menus) == m && menu.changed(m, id) }
+picked_in(menus: *MenuStack, m: *Menu, list: *Scroll) -> int {
+    if menu.top(menus) != m { return 0 - 1 }
+    return menu.picked(list)
+}
+
 // The frame's clicks: what was bought or learnt (in `bought`, `learnt`,
 // `refused`), and the Close buttons.
 update(sc: *Screens, e: *Engine) {
@@ -444,43 +455,43 @@ update(sc: *Screens, e: *Engine) {
     sc.want_save = false
     sc.settings_changed = false
     title = sc.title as *Menu
-    if menu.activated(title, sc.title_new) {
+    if clicked(menus, title, sc.title_new) {
         _t = menu.pop(menus)
         sc.want_new = true
     }
-    if menu.activated(title, sc.title_continue) {
+    if clicked(menus, title, sc.title_continue) {
         _c = menu.pop(menus)
         sc.want_continue = true
     }
-    if menu.activated(title, sc.title_how) || menu.activated(sc.pause as *Menu, sc.pause_how) {
+    if clicked(menus, title, sc.title_how) || clicked(menus, sc.pause as *Menu, sc.pause_how) {
         menu.push(menus, sc.how as *Menu)
         menu.set_focus(sc.how as *Menu, sc.how_back)
     }
-    if menu.activated(title, sc.title_quit) { sc.want_quit = true }
-    if menu.activated(sc.how as *Menu, sc.how_back) { _h = menu.pop(menus) }
+    if clicked(menus, title, sc.title_quit) { sc.want_quit = true }
+    if clicked(menus, sc.how as *Menu, sc.how_back) { _h = menu.pop(menus) }
     pm = sc.pause as *Menu
-    if menu.activated(pm, sc.pause_resume) { _r = menu.pop(menus) }
-    if menu.activated(pm, sc.pause_settings) {
+    if clicked(menus, pm, sc.pause_resume) { _r = menu.pop(menus) }
+    if clicked(menus, pm, sc.pause_settings) {
         menu.push(menus, sc.settings as *Menu)
         menu.set_focus(sc.settings as *Menu, sc.set_volume)
     }
-    if menu.activated(pm, sc.pause_save) { sc.want_save = true }
-    if menu.activated(pm, sc.pause_quit) {
+    if clicked(menus, pm, sc.pause_save) { sc.want_save = true }
+    if clicked(menus, pm, sc.pause_quit) {
         sc.want_save = true
         sc.want_quit = true
     }
     st = sc.settings as *Menu
-    if menu.changed(st, sc.set_volume) || menu.changed(st, sc.set_music) || menu.changed(st, sc.set_sensitivity) || menu.changed(st, sc.set_quality) || menu.changed(st, sc.set_fps) {
+    if altered(menus, st, sc.set_volume) || altered(menus, st, sc.set_music) || altered(menus, st, sc.set_sensitivity) || altered(menus, st, sc.set_quality) || altered(menus, st, sc.set_fps) {
         sc.settings_changed = true
     }
-    if menu.activated(st, sc.set_back) { _b = menu.pop(menus) }
-    if menu.activated(sc.win as *Menu, sc.win_keep) { _w = menu.pop(menus) }
-    picked = menu.picked(sc.shop_list as *Scroll)
+    if clicked(menus, st, sc.set_back) { _b = menu.pop(menus) }
+    if clicked(menus, sc.win as *Menu, sc.win_keep) { _w = menu.pop(menus) }
+    picked = picked_in(menus, sc.shop as *Menu, sc.shop_list as *Scroll)
     if picked >= 0 {
         why = rules.buy(l, picked)
         if why == "" { sc.bought = picked } else { sc.refused = why }
     }
-    picked_skill = menu.picked(sc.skill_list as *Scroll)
+    picked_skill = picked_in(menus, sc.skills as *Menu, sc.skill_list as *Scroll)
     if picked_skill >= 0 && skill_at(picked_skill) >= 0 {
         why = rules.learn(l, skill_at(picked_skill))
         if why == "" { sc.learnt = skill_at(picked_skill) } else { sc.refused = why }
@@ -489,8 +500,8 @@ update(sc: *Screens, e: *Engine) {
     if l.points == 1 { points = "1 skill point to spend" }
     if l.points > 1 { points = "${l.points} skill points to spend" }
     menu.set_label(sc.skills as *Menu, sc.skill_points, points)
-    closing = menu.activated(sc.shop as *Menu, sc.shop_close) || menu.activated(sc.skills as *Menu, sc.skill_close)
-    if closing || menu.activated(sc.journal as *Menu, sc.journal_close) {
+    closing = clicked(menus, sc.shop as *Menu, sc.shop_close) || clicked(menus, sc.skills as *Menu, sc.skill_close)
+    if closing || clicked(menus, sc.journal as *Menu, sc.journal_close) {
         _m = menu.pop(menus)
     }
 }

@@ -6,6 +6,7 @@
 //     AMBERWICK_LOOK=x,y,z       what it looks at
 //     AMBERWICK_HOUR=17.0        the hour, held
 //     AMBERWICK_WEATHER=rain     clear, rain or storm
+//     AMBERWICK_MONEY=2000       a new farm with that much money
 
 import std.os
 import std.string

@@ -397,6 +397,18 @@ missing.
     for the rules (122 checks in three suites, each shown to fail when the rule
     breaks).
 
+## Fixes from play (2026-12-15)
+
+- After New Game every menu closed itself a frame after it opened (the shop
+  flickered while E was held, so nothing could be bought). The engine clears
+  a menu's clicked flags only while it is open; the title was closed on the
+  frame New Game was clicked, so New Game stayed clicked and closed every
+  menu opened after it. The screens now act on a menu's clicks only while it
+  is the one on top. Reproduced through the agent channel before and after.
+- Right-click stepped the time of day: the engine binds its own "look" to the
+  right button, and the T key's action had the same name. Renamed "daylook".
+- AMBERWICK_MONEY=n starts a new farm with n dollars.
+
 ## Next
 
 The partial items above, a hands-on pass over the feel (the swing, the
