@@ -7,7 +7,13 @@
 //
 // The table is the list of demos, each with its words, so it is also their
 // documentation; AMBERWICK_DEMO prints the chosen one's words at the start.
+// A demo also says where it starts (where the farmer stands and looks, the
+// hour, everything owned, where a machine stands), so AMBERWICK_DEMO=n plays
+// on its own; AMBERWICK_POS, _LOOK, _HOUR, _ALL, _TRACTOR and _COMBINE still
+// win over it.
 
+import ae3d.core
+import ae3d.core (Vec3)
 import farm.rules
 import farm.rules (Ledger)
 
@@ -34,44 +40,75 @@ struct DemoPlan {
     cast_from: float
     buy_at: float              // a row of the shop bought from this on
     buys: string
+    stands: bool               // where the farmer starts, and looks
+    stand_at: Vec3
+    look_at: Vec3
+    hour: float                // the hour it starts at (< 0: as it would)
+    everything: bool           // every row of the shop owned
+    tractor: bool              // where the tractor starts
+    tractor_at: Vec3
+    combine: bool              // where the combine starts
+    combine_at: Vec3
 }
 
 // The plan for demo `number` (0: none, and nothing is taken over).
 plan(number: int) -> *DemoPlan {
     return demos(number) {
-        demo(1, "the farmer cuts and gathers on his own") {
+        demo(1, "the farmer cuts the home wheat and gathers it on his own") {
+            stand(40.0, 1.7, 24.0, 52.0, 0.4, 24.0)
             swing_between(1.0, 3.4)
             gather_from(3.0)
         }
         demo(2, "sells a full sack at the trailer") {
+            stand(3.0, 1.7, 9.5, 3.0, 1.0, 5.0)
             sack(188, 2)
             use_between(1.5, 1.7)
         }
         demo(3, "opens the shop") { opens_at(1.0, "shop") }
         demo(4, "opens the skill tree") { opens_at(1.0, "skills") }
         demo(5, "opens the journal") { opens_at(1.0, "journal") }
-        demo(6, "buys the field whose sign is in front") {
+        demo(6, "buys the barley field at its sign") {
+            stand(3.0, 1.7, 0.0 - 40.8, 0.0 - 1.0, 1.2, 0.0 - 45.0)
             money(1500.0)
             use_between(1.0, 2.0)
         }
-        demo(7, "climbs into the machine in front and drives") {
+        demo(7, "climbs into the tractor and drives it through the hens") {
+            own_everything()
+            tractor_at(0.0 - 28.0, 13.0)
+            stand(0.0 - 28.0, 1.7, 16.5, 0.0 - 28.0, 1.0, 13.0)
             use_between(0.5, 0.7)
             drive_ahead(1.0)
         }
-        demo(8, "unloads a full combine") {
+        demo(8, "unloads a full combine at the trailer") {
+            own_everything()
+            combine_at(6.0, 8.0)
+            stand(6.0, 1.7, 13.0, 6.0, 1.5, 8.0)
             tank(9000)
             use_between(0.5, 0.7)
             unload_from(2.0)
         }
-        demo(9, "goes to bed") { use_between(0.3, 1.2) }
+        demo(9, "goes to bed at eight in the evening") {
+            at_hour(20.0)
+            stand(0.0 - 22.5, 1.7, 0.0 - 11.6, 0.0 - 22.5, 0.6, 0.0 - 13.4)
+            use_between(0.3, 1.2)
+        }
         demo(10, "the title") { first_screen("title") }
         demo(11, "the pause menu") { first_screen("pause") }
         demo(12, "takes up the rod at the jetty's end and fishes") {
+            own_everything()
+            stand(0.0 - 69.4, 2.0, 111.05, 0.0 - 71.0, 0.6, 113.0)
             use_between(0.3, 1.6)
             fish_from(1.0)
         }
-        demo(13, "rings the Big Harvest bell") { use_between(0.3, 1.6) }
-        demo(14, "buys the Harvest Crown") { buys_at(1.0, "crown") }
+        demo(13, "rings the Big Harvest bell, and every ripe field is cut") {
+            own_everything()
+            stand(0.0 - 96.0, 1.7, 0.0 - 115.0, 0.0 - 96.0, 2.5, 0.0 - 120.0)
+            use_between(0.3, 1.6)
+        }
+        demo(14, "buys the Harvest Crown") {
+            own_everything()
+            buys_at(1.0, "crown")
+        }
     }
 }
 
@@ -93,6 +130,7 @@ demos(number: int) -> *DemoPlan {
     p.cast_from = NEVER
     p.buy_at = NEVER
     p.buys = ""
+    p.hour = NEVER
     return p
 }
 
@@ -169,6 +207,62 @@ buys_at(_ctx: ptr, at: float, id: string) {
     p = _ctx as *DemoPlan
     p.buy_at = at
     p.buys = id
+}
+
+// Where the farmer starts (x, y, z) and the point he looks at.
+stand(_ctx: ptr, x: float, y: float, z: float, lx: float, ly: float, lz: float) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.stands = true
+    p.stand_at = core.vec3(x, y, z)
+    p.look_at = core.vec3(lx, ly, lz)
+}
+
+at_hour(_ctx: ptr, h: float) {
+    if _ctx != null { (_ctx as *DemoPlan).hour = h }
+}
+
+own_everything(_ctx: ptr) {
+    if _ctx != null { (_ctx as *DemoPlan).everything = true }
+}
+
+tractor_at(_ctx: ptr, x: float, z: float) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.tractor = true
+    p.tractor_at = core.vec3(x, 0.0, z)
+}
+
+combine_at(_ctx: ptr, x: float, z: float) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.combine = true
+    p.combine_at = core.vec3(x, 0.0, z)
+}
+
+// ── Where it starts ────────────────────────────────────────────────────
+
+// Where the farmer starts, and what he looks at: the demo's, or `usual`.
+start_at(p: *DemoPlan, usual: Vec3) -> Vec3 {
+    if p.stands { return p.stand_at }
+    return usual
+}
+
+start_look(p: *DemoPlan, usual: Vec3) -> Vec3 {
+    if p.stands { return p.look_at }
+    return usual
+}
+
+start_hour(p: *DemoPlan, usual: float) -> float {
+    if p.hour >= 0.0 { return p.hour }
+    return usual
+}
+
+// A machine's place: the demo's, or `usual`.
+machine_at(p: *DemoPlan, combine: bool, usual: Vec3) -> Vec3 {
+    if combine && p.combine { return p.combine_at }
+    if !combine && p.tractor { return p.tractor_at }
+    return usual
 }
 
 // ── What the frame asks ────────────────────────────────────────────────

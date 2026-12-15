@@ -2,6 +2,7 @@
 // no other's does; where a demo says nothing, the player's input comes back.
 
 import std.spec
+import ae3d.core
 import farm.demos
 import farm.rules
 
@@ -49,6 +50,28 @@ table(fw: @keep ptr) {
         }
         spec.it("demo 14 buys the crown") callback { spec.assert_str_eq(demos.buying(demos.plan(14), 1.5), "crown") }
         spec.it("a demo not in the table is none") callback { spec.assert_str_eq(demos.plan(99).words, "") }
+        spec.it("with no demo the farmer starts where he would") callback {
+            usual = core.vec3(0.0, 1.7, 18.0)
+            spec.assert_near(demos.start_at(idle, usual).z, 18.0, 0.0001)
+            spec.assert_near(demos.start_hour(idle, 15.5), 15.5, 0.0001)
+            spec.assert_false(idle.everything)
+        }
+        spec.it("demo 1 starts in the home wheat") callback {
+            at = demos.start_at(demos.plan(1), core.vec3(0.0, 1.7, 18.0))
+            spec.assert_true(at.x > 34.0 && at.x < 88.0 && at.z > 8.0 && at.z < 56.0)
+        }
+        spec.it("demo 9 starts at eight in the evening") callback { spec.assert_near(demos.start_hour(demos.plan(9), 15.5), 20.0, 0.0001) }
+        spec.it("demo 13 owns everything, and faces the bell") callback {
+            thirteen = demos.plan(13)
+            spec.assert_true(thirteen.everything)
+            look = demos.start_look(thirteen, core.vec3(0.0, 0.0, 0.0))
+            spec.assert_near(look.z, 0.0 - 120.0, 0.0001)
+        }
+        spec.it("demo 8's combine stands by the trailer, the tractor where it would") callback {
+            eight = demos.plan(8)
+            spec.assert_near(demos.machine_at(eight, true, core.vec3(14.0, 0.0, 44.0)).z, 8.0, 0.0001)
+            spec.assert_near(demos.machine_at(eight, false, core.vec3(23.0, 0.0, 14.0)).x, 23.0, 0.0001)
+        }
     }
 }
 

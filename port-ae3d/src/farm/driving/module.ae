@@ -39,7 +39,7 @@ import ae3d.viewmodel
 add_machine(f: *Farm, e: *Engine, kind: int) {
     u = f.usables as *Usables
     if kind == machines.TRACTOR && f.tractor == null {
-        m = machines.machine(e, kind, debug.env_vec3("AMBERWICK_TRACTOR", core.vec3(23.0, 0.0, 14.0)), 0.0 - 1.5708)
+        m = machines.machine(e, kind, debug.env_vec3("AMBERWICK_TRACTOR", demos.machine_at(f.plan as *DemoPlan, false, core.vec3(23.0, 0.0, 14.0))), 0.0 - 1.5708)
         machines.fit(m, f.ledger as *Ledger)
         f.tractor = m as ptr
         f.tractor_use = usable.action(u, m.object as *GameObject, "E", "Drive the tractor") {
@@ -50,7 +50,7 @@ add_machine(f: *Farm, e: *Engine, kind: int) {
         if f.life != null { life.watch_machine(f.life as *Life, m.push as *Pusher) }
     }
     if kind == machines.COMBINE && f.combine == null {
-        m = machines.machine(e, kind, debug.env_vec3("AMBERWICK_COMBINE", core.vec3(14.0, 0.0, 44.0)), core.env_float("AMBERWICK_COMBINE_YAW", 0.0 - 2.356))
+        m = machines.machine(e, kind, debug.env_vec3("AMBERWICK_COMBINE", demos.machine_at(f.plan as *DemoPlan, true, core.vec3(14.0, 0.0, 44.0))), core.env_float("AMBERWICK_COMBINE_YAW", 0.0 - 2.356))
         machines.fit(m, f.ledger as *Ledger)
         tank = (f.plan as *DemoPlan).tank
         if tank > 0 {

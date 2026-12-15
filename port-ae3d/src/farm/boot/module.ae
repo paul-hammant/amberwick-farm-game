@@ -119,7 +119,7 @@ farm(f: *Farm, e: *Engine) -> *Boot {
             if !debug.skipped("yard") { f.dressing = dressing.dressing(e) as ptr }
             f.ledger = rules.ledger() as ptr
             l = f.ledger as *Ledger
-            if debug.all_unlocked() { rules.unlock_all(l) }
+            if debug.all_unlocked() || (f.plan as *DemoPlan).everything { rules.unlock_all(l) }
             // AMBERWICK_MONEY=n: a new farm with n dollars in the purse
             if core.env_int("AMBERWICK_MONEY", 0) > 0 { l.money = core.env_int("AMBERWICK_MONEY", 0) as float }
             demos.stock(f.plan as *DemoPlan, l)
@@ -141,7 +141,7 @@ farm(f: *Farm, e: *Engine) -> *Boot {
             l = f.ledger as *Ledger
             f.field_at = 0 - 1
 
-            f.day = daytime.daytime(e, f.hour, os.getenv("AMBERWICK_HOUR") != null) as ptr
+            f.day = daytime.daytime(e, f.hour, os.getenv("AMBERWICK_HOUR") != null || (f.plan as *DemoPlan).hour >= 0.0) as ptr
             daytime.start_weather(f.day as *Daytime, debug.weather())
             f.earned_at_dawn = l.earned
             p = day_palette()
@@ -151,8 +151,9 @@ farm(f: *Farm, e: *Engine) -> *Boot {
             cam = engine.engine_camera(e)
             core.camera_set_fov(cam, 70.0)
             core.camera_set_far(cam, 3000.0)
-            at = debug.env_vec3("AMBERWICK_POS", core.vec3(0.0, 1.7, 18.0))
-            look = debug.env_vec3("AMBERWICK_LOOK", core.vec3(14.0, 2.0, 0.0 - 11.0))
+            plan = f.plan as *DemoPlan
+            at = debug.env_vec3("AMBERWICK_POS", demos.start_at(plan, core.vec3(0.0, 1.7, 18.0)))
+            look = debug.env_vec3("AMBERWICK_LOOK", demos.start_look(plan, core.vec3(14.0, 2.0, 0.0 - 11.0)))
             flying = core.env_int("AMBERWICK_FLY", 0) != 0 || at.y > land.ground_at(at.x, at.z) + 4.0
             if flying {
                 engine.engine_set_camera_input(e, true)

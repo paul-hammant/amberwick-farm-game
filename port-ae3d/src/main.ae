@@ -181,10 +181,10 @@ hud(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
 
 main() {
     f = heap.new(Farm)
-    f.hour = core.env_float("AMBERWICK_HOUR", 15.5)
     f.demo = core.env_int("AMBERWICK_DEMO", 0)
     plan = demos.plan(f.demo)
     f.plan = plan as ptr
+    f.hour = core.env_float("AMBERWICK_HOUR", demos.start_hour(plan, 15.5))
     if f.demo > 0 { println("amberwick: demo ${f.demo}: ${plan.words}") }
     g_farm = f as ptr
     e = engine.engine_new()
