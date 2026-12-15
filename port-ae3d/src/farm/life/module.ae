@@ -12,7 +12,11 @@
 //   are in. In the morning it opens and they come out one at a time.
 // - Five cows, each with her name, graze the pasture; E milks one once a day.
 // - The dog (Biscuit) trots after the farmer, sits when he stops, naps if he
-//   stands long, and wags when petted (E).
+//   stands long, and wags when petted (E); waits at the farmhouse door while
+//   the farmer is inside, sleeps by his doghouse at night, runs beside the
+//   machine the farmer drives, and now and then chases the hens (dog_mode
+//   has the order, the original's). The hens flee his pusher, a little
+//   always and hard while he chases them.
 // - Sheep on the west slope, ducks paddling the pond, four horses in their
 //   paddock, a cat asleep on a bale by the barn.
 // - Crows fly in every few minutes, land in an owned field and eat patches
@@ -172,6 +176,20 @@ struct Life {
     dog_action: ptr            // *Action
     dog_still: float           // seconds the farmer has stood still
     dog_wag: float             // seconds of wagging left
+    dog_push: ptr              // *Pusher at the dog: the grass parts for him, the hens flee him
+    dog_scare: ptr             // *CreatureThreat: the hens' fleeing of him
+    dog_mode_now: int          // DOG_*, this frame's
+    chase_clock: float         // seconds to the next chase, or of this one left
+    chase_hen: int             // the hen chased, or -1
+    dog_barked: bool           // this frame's news: he barked
+    dog_still_at: Vec3         // where he settled, held there while he stays
+    dog_settled: bool
+    dog_settled_mode: int      // the DOG_* he settled in
+    // what the farm tells the dog each frame (dog_farmer)
+    indoors: bool
+    riding: bool
+    ride_fwd: Vec3             // the machine's forward
+    dodge_now: float           // the most any machine dodges this frame
     sheep: ptr
     ducks: ptr
     horses: ptr
@@ -292,6 +310,7 @@ dodge(w: *Life, push: *Pusher, reach: float) {
         k = k + 1
     }
     if found < 0 { return }
+    if reach > w.dodge_now { w.dodge_now = reach }
     threats = list.list_get_raw(w.dodge_threats, found)
     x = core.pusher_x(push)
     z = core.pusher_z(push)
@@ -379,6 +398,79 @@ cow_name(i: int) -> string {
 
 const DOG_NAME = "Biscuit"
 
+// What the dog is doing, highest first: being petted; waiting at the door
+// while the farmer is indoors; asleep by his doghouse at night; running
+// beside the machine; chasing a hen; napping (the farmer still 12 s); sitting
+// (still 1.8 s); following.
+const DOG_FOLLOW = 0
+const DOG_SIT = 1
+const DOG_NAP = 2
+const DOG_CHASE = 3
+const DOG_RIDE = 4
+const DOG_SLEEP = 5
+const DOG_WAIT = 6
+const DOG_PET = 7
+
+const DOG_DOOR_X = 0.0 - 17.4      // the farmhouse door
+const DOG_DOOR_Z = 0.0 - 5.6
+const DOG_BED_X = 0.0 - 13.1       // by the doghouse
+const DOG_BED_Z = 18.1
+const DOG_RIDE_SIDE = 3.0          // metres to the machine's right
+const DOG_LIE = 0.2                // how far he sinks lying down
+const DOG_CATCH_UP = 14.0          // further than this and he is put behind the farmer
+const DOG_SCARE = 2.0              // how near him the hens flee, and while he chases
+const DOG_SCARE_CHASE = 5.0
+const CHASE_FIRST = 20.0           // the first chase after 20-45 s
+const CHASE_SPREAD = 25.0
+const CHASE_AGAIN = 28.0           // the next after 28-70 s
+const CHASE_AGAIN_SPREAD = 42.0
+const CHASE_RETRY = 12.0           // no hen near: look again in 12 s
+const CHASE_REACH = 30.0           // the hen nearest the farmer, within 30 m
+const CHASE_LONG = 3.5             // a chase lasts 3.5-6 s
+const CHASE_LONG_SPREAD = 2.5
+
+dog_mode(petted: bool, indoors: bool, night: bool, riding: bool, chasing: bool, still: float) -> int {
+    if petted { return DOG_PET }
+    if indoors { return DOG_WAIT }
+    if night { return DOG_SLEEP }
+    if riding { return DOG_RIDE }
+    if chasing { return DOG_CHASE }
+    if still > 12.0 { return DOG_NAP }
+    if still > 1.8 { return DOG_SIT }
+    return DOG_FOLLOW
+}
+
+// Inside the farmhouse's walls.
+in_house(x: float, z: float) -> bool { return x < 0.0 - 12.0 && x > 0.0 - 24.0 && z > 0.0 - 16.5 && z < 0.0 - 7.5 }
+
+// The hen nearest (x, z) within `most` metres, and out of the coop, or -1.
+nearest_hen(w: *Life, x: float, z: float, most: float) -> int {
+    h = w.hens as *Flock
+    best = 0 - 1
+    best_d = most * most
+    k = 0
+    while k < h.n {
+        if w.hen_in == null || (w.hen_in as int[])[k] == 0 {
+            p = creatures.position(h, k)
+            d = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z)
+            if d < best_d {
+                best_d = d
+                best = k
+            }
+        }
+        k = k + 1
+    }
+    return best
+}
+
+// What the farm tells the dog this frame: the farmer indoors, riding a
+// machine (and which way it faces).
+dog_farmer(w: *Life, indoors: bool, riding: bool, fwd: Vec3) {
+    w.indoors = indoors
+    w.riding = riding
+    w.ride_fwd = fwd
+}
+
 // ── Making it ──────────────────────────────────────────────────────────
 
 life(e: *Engine, u: *Usables, farmer: *Pusher) -> *Life {
@@ -416,6 +508,16 @@ life(e: *Engine, u: *Usables, farmer: *Pusher) -> *Life {
     w.dodge_push = list.list_new()
     w.dodge_threats = list.list_new()
     w.hen_in = calloc(HENS, 4)
+    // the dog's own pusher, which the hens keep clear of
+    dp = creatures.position(w.dog as *Flock, 0)
+    w.dog_push = core.pusher(dp.x, dp.y, dp.z) {
+        pusher_reach(0.6)
+        pusher_strength(0.6)
+        pusher_recover(1.5)
+    } as ptr
+    w.dog_scare = creatures.flee_pusher(w.hens, w.dog_push as *Pusher, DOG_SCARE, 3.0) as ptr
+    w.chase_clock = CHASE_FIRST + rnd() * CHASE_SPREAD
+    w.chase_hen = 0 - 1
     // Every flock's models into the world now they are instanced: added
     // before, OpenGL draws them as one plain copy each, the hens not at all
     // and a horse as a triangle across the sky (ENGINE_GAPS.md #8).
@@ -990,6 +1092,7 @@ update(w: *Life, delta: float, feet: Vec3, moving: bool, machine: Vec3, fields: 
         println("life t=${w.clock} cow ${c0.x},${c0.y},${c0.z} horse ${h0.x},${h0.z} dog ${d0.x},${d0.z} crow ${k0.x},${k0.y},${k0.z} crows ${w.crow_state}")
     }
     dog_step(w, delta, feet, moving)
+    w.dodge_now = 0.0
     crow_step(w, delta, feet, machine, fields, l, owns_scarecrow)
     fish_step(w, delta, wk)
     // honey: up to six jars, faster while the sunflowers stand, slower in rain
@@ -1006,6 +1109,7 @@ update(w: *Life, delta: float, feet: Vec3, moving: bool, machine: Vec3, fields: 
     coop_step(w, delta)
     creatures.advance(delta)
     hold_roosts(w)
+    hold_dog(w)
 }
 
 // Night: the hens home to the coop, the butterflies at rest; morning, out.
@@ -1061,25 +1165,133 @@ dog_step(w: *Life, delta: float, feet: Vec3, moving: bool) {
     d = w.dog as *Flock
     p = creatures.position(d, 0)
     behaviour.object_set_position(w.dog_object as *GameObject, p)
+    w.dog_barked = false
     if moving { w.dog_still = 0.0 } else { w.dog_still = w.dog_still + delta }
+    // the chase's clock: a hen picked when it runs out, by day, outdoors,
+    // on foot and moving
+    w.chase_clock = w.chase_clock - delta
+    chasing = w.chase_hen >= 0
+    if chasing && (w.chase_clock <= 0.0 || w.coop_night || w.riding || w.indoors) {
+        w.chase_hen = 0 - 1
+        w.chase_clock = CHASE_AGAIN + rnd() * CHASE_AGAIN_SPREAD
+        chasing = false
+    } else if !chasing && w.chase_clock <= 0.0 {
+        if !w.coop_night && !w.indoors && !w.riding && moving {
+            w.chase_hen = nearest_hen(w, feet.x, feet.z, CHASE_REACH)
+        }
+        if w.chase_hen >= 0 {
+            w.chase_clock = CHASE_LONG + rnd() * CHASE_LONG_SPREAD
+            w.dog_barked = true
+            chasing = true
+        } else {
+            w.chase_clock = CHASE_RETRY
+        }
+    }
+    mode = dog_mode(w.dog_wag > 1.4, w.indoors, w.coop_night, w.riding, chasing, w.dog_still)
+    w.dog_mode_now = mode
     dx = feet.x - p.x
     dz = feet.z - p.z
     far = sqrt(dx * dx + dz * dz)
-    if far > 2.4 {
-        // a step behind and to the side of him
-        creatures.arrive(d, feet.x - dx / far * 1.6, feet.y, feet.z - dz / far * 1.6, 2.5, 1.5)
-    } else {
-        creatures.arrive_off(d)
+    // too far behind (not asleep, waiting or chasing): put a step behind him
+    if far > DOG_CATCH_UP && mode != DOG_SLEEP && mode != DOG_WAIT && mode != DOG_CHASE && w.clock > 6.0 {
+        bx = feet.x - dx / far * 3.0
+        bz = feet.z - dz / far * 3.0
+        creatures.set_position(d, 0, core.vec3(bx, land.ground_at(bx, bz), bz))
         creatures.set_velocity(d, 0, core.vec3(0.0, 0.0, 0.0))
+        p = creatures.position(d, 0)
+        dx = feet.x - p.x
+        dz = feet.z - p.z
+        far = sqrt(dx * dx + dz * dz)
     }
+    scare = DOG_SCARE
+    settled = false
+    // beside a machine he runs flat out; on foot he trots
+    if mode == DOG_RIDE { creatures.speed(d, 10.0, 0.0) } else { creatures.speed(d, 5.5, 0.0) }
+    match mode {
+        DOG_WAIT -> {
+            // still in the house with him: out to the step first
+            if in_house(p.x, p.z) {
+                creatures.set_position(d, 0, core.vec3(DOG_DOOR_X, land.ground_at(DOG_DOOR_X, DOG_DOOR_Z + 0.8), DOG_DOOR_Z + 0.8))
+            }
+            settled = go_to(d, DOG_DOOR_X, feet.y, DOG_DOOR_Z, 1.2)
+        }
+        DOG_SLEEP -> { settled = go_to(d, DOG_BED_X, feet.y, DOG_BED_Z, 0.35) }
+        DOG_RIDE -> {
+            side = DOG_RIDE_SIDE
+            if w.dodge_now > 0.0 && w.dodge_now + 0.8 > side { side = w.dodge_now + 0.8 }
+            // the machine's right: its forward turned a quarter clockwise
+            rx = 0.0 - w.ride_fwd.z
+            rz = w.ride_fwd.x
+            _beside = go_to(d, feet.x + rx * side, feet.y, feet.z + rz * side, 0.6)
+        }
+        DOG_CHASE -> {
+            hp = creatures.position(w.hens as *Flock, w.chase_hen)
+            creatures.arrive(d, hp.x, hp.y, hp.z, 0.5, 3.0)
+            hx = hp.x - p.x
+            hz = hp.z - p.z
+            if hx * hx + hz * hz < 2.2 * 2.2 { scare = DOG_SCARE_CHASE }
+        }
+        DOG_FOLLOW -> {
+            if far > 2.4 {
+                // a step behind and to the side of him
+                creatures.arrive(d, feet.x - dx / far * 1.6, feet.y, feet.z - dz / far * 1.6, 2.5, 1.5)
+            } else {
+                settled = true
+            }
+        }
+        _ -> {
+            // sitting, napping, or being petted: by him, still
+            if far > 2.6 {
+                creatures.arrive(d, feet.x - dx / far * 1.7, feet.y, feet.z - dz / far * 1.7, 2.5, 1.5)
+            } else {
+                settled = true
+            }
+        }
+    }
+    // settled: held where he stopped (the flock's wander would walk him off)
+    if settled {
+        if !w.dog_settled || w.dog_settled_mode != mode {
+            w.dog_settled = true
+            w.dog_settled_mode = mode
+            w.dog_still_at = creatures.position(d, 0)
+        }
+        hold_dog(w)
+    } else {
+        w.dog_settled = false
+    }
+    // asleep or napping he lies down, his legs folded under him
+    if settled && (mode == DOG_SLEEP || mode == DOG_NAP) { creatures.lift(d, 0.0 - DOG_LIE) } else { creatures.lift(d, 0.0) }
+    core.pusher_move(w.dog_push as *Pusher, p.x, p.y, p.z)
+    creatures.threat_set(w.dog_scare as *CreatureThreat, scare, 3.0)
     if w.dog_wag > 0.0 {
         w.dog_wag = w.dog_wag - delta
         creatures.wag(d, 0.9, 12.0)
-    } else if w.dog_still > 20.0 {
+    } else if mode == DOG_SLEEP || mode == DOG_NAP {
         creatures.wag(d, 0.05, 1.0)
+    } else if mode == DOG_CHASE {
+        creatures.wag(d, 0.7, 10.0)
     } else {
         creatures.wag(d, 0.45, 6.0)
     }
+}
+
+// The dog to (x, z): true once he is within `near` of it, and stops.
+go_to(d: *Flock, x: float, y: float, z: float, near: float) -> bool {
+    p = creatures.position(d, 0)
+    if (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z) > near * near {
+        creatures.arrive(d, x, y, z, 2.0, 2.5)
+        return false
+    }
+    return true
+}
+
+// The dog held where he settled, still.
+hold_dog(w: *Life) {
+    if !w.dog_settled { return }
+    d = w.dog as *Flock
+    creatures.arrive_off(d)
+    creatures.set_position(d, 0, w.dog_still_at)
+    creatures.set_velocity(d, 0, core.vec3(0.0, 0.0, 0.0))
 }
 
 // ── The hens' night ────────────────────────────────────────────────────

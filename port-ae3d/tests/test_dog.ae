@@ -1,0 +1,153 @@
+// The dog's habits (farm.life): which he does when, and the chase. The
+// order alone first; then a small Life (the dog, the hens, the butterflies
+// evening() needs) stepped by dog_step, on an engine never run (his handle
+// for petting is a game object).
+
+import std.spec
+import ae3d.core
+import ae3d.engine
+import ae3d.loader
+import ae3d.creatures
+import ae3d.core (Vec3, Pusher)
+import ae3d.creatures (CreatureThreat)
+import farm.life
+import farm.life (Life)
+
+extern calloc(count: int, size: int) -> ptr
+
+const TICK = 0.05
+
+order(fw: @keep ptr) {
+    spec.describe(fw, "what he does, first things first") {
+        spec.it("petted, he is petted, wherever the farmer is") callback { spec.assert_eq(life.dog_mode(true, true, true, true, true, 30.0), life.DOG_PET) }
+        spec.it("the farmer indoors: he waits at the door, even at night") callback { spec.assert_eq(life.dog_mode(false, true, true, false, false, 0.0), life.DOG_WAIT) }
+        spec.it("at night he sleeps, even with the farmer on the tractor") callback { spec.assert_eq(life.dog_mode(false, false, true, true, false, 0.0), life.DOG_SLEEP) }
+        spec.it("the farmer on a machine: he runs beside it") callback { spec.assert_eq(life.dog_mode(false, false, false, true, true, 0.0), life.DOG_RIDE) }
+        spec.it("a chase before a nap") callback { spec.assert_eq(life.dog_mode(false, false, false, false, true, 30.0), life.DOG_CHASE) }
+        spec.it("the farmer still for 12 s: a nap") callback { spec.assert_eq(life.dog_mode(false, false, false, false, false, 12.5), life.DOG_NAP) }
+        spec.it("still for 2 s: he sits") callback { spec.assert_eq(life.dog_mode(false, false, false, false, false, 2.0), life.DOG_SIT) }
+        spec.it("otherwise he follows") callback { spec.assert_eq(life.dog_mode(false, false, false, false, false, 1.0), life.DOG_FOLLOW) }
+        spec.it("the farmhouse is its walls") callback {
+            spec.assert_true(life.in_house(0.0 - 18.0, 0.0 - 12.0))
+            spec.assert_false(life.in_house(life.DOG_DOOR_X, life.DOG_DOOR_Z))
+        }
+    }
+}
+
+small_life(e: *Engine) -> *Life {
+    w = heap.new(Life)
+    w.dog = creatures.herd(loader.cube(0.4), 1) as ptr
+    w.hens = creatures.herd(loader.cube(0.3), life.HENS) as ptr
+    w.butterflies = creatures.flock(loader.cube(0.1), 2) as ptr
+    w.hen_in = calloc(life.HENS, 4)
+    w.dog_object = engine.object(e, "Dog", null) as ptr
+    w.dog_push = core.pusher(0.0, 0.0, 0.0) { pusher_reach(0.6) } as ptr
+    w.dog_scare = creatures.flee_pusher(w.hens, w.dog_push as *Pusher, life.DOG_SCARE, 3.0) as ptr
+    w.chase_hen = 0 - 1
+    w.chase_clock = 100.0
+    w.clock = 10.0
+    // the hens far off, one 8 m from the farmer (who stands at the origin)
+    k = 0
+    while k < life.HENS {
+        creatures.set_position(w.hens as *Flock, k, core.vec3(200.0 + (k as float), 0.0, 0.0))
+        k = k + 1
+    }
+    creatures.set_position(w.hens as *Flock, 3, core.vec3(8.0, 0.0, 0.0))
+    creatures.set_position(w.dog as *Flock, 0, core.vec3(0.0 - 2.0, 0.0, 0.0))
+    return w
+}
+
+scare_radius(w: *Life) -> float { return (w.dog_scare as *CreatureThreat).radius }
+
+chase(fw: @keep ptr) {
+    spec.describe(fw, "the chase") {
+        e = engine.engine_new()
+        here = core.vec3(0.0, 0.0, 0.0)
+        w = small_life(e)
+        w.chase_clock = 0.0
+        w.coop_night = true
+        life.dog_step(w, TICK, here, true)
+        spec.it("not at night: he looks again later") callback {
+            spec.assert_eq(w.chase_hen, 0 - 1)
+            spec.assert_near(w.chase_clock, life.CHASE_RETRY, 0.001)
+        }
+        w.coop_night = false
+        w.chase_clock = 0.0
+        life.dog_step(w, TICK, here, false)
+        spec.it("not while the farmer stands still") callback { spec.assert_eq(w.chase_hen, 0 - 1) }
+        w.chase_clock = 0.0
+        (w.hen_in as int[])[3] = 1
+        life.dog_step(w, TICK, here, true)
+        spec.it("not a hen in the coop") callback { spec.assert_eq(w.chase_hen, 0 - 1) }
+        (w.hen_in as int[])[3] = 0
+        w.chase_clock = 0.0
+        life.dog_step(w, TICK, here, true)
+        spec.it("by day, the farmer walking: the hen nearest him") callback {
+            spec.assert_eq(w.chase_hen, 3)
+            spec.assert_eq(w.dog_mode_now, life.DOG_CHASE)
+        }
+        spec.it("with a bark") callback { spec.assert_true(w.dog_barked) }
+        spec.it("for 3.5 to 6 s") callback { spec.assert_true(w.chase_clock >= life.CHASE_LONG && w.chase_clock <= life.CHASE_LONG + life.CHASE_LONG_SPREAD) }
+        spec.it("the hens kept 2 m clear of him while he is not on one") callback { spec.assert_near(scare_radius(w), life.DOG_SCARE, 0.0001) }
+        creatures.set_position(w.dog as *Flock, 0, core.vec3(7.0, 0.0, 0.0))
+        life.dog_step(w, TICK, here, true)
+        spec.it("on her, he scatters them from 5 m") callback { spec.assert_near(scare_radius(w), life.DOG_SCARE_CHASE, 0.0001) }
+        w.chase_clock = 0.01
+        life.dog_step(w, TICK, here, true)
+        spec.it("when it is over, the next is 28 to 70 s off") callback {
+            spec.assert_eq(w.chase_hen, 0 - 1)
+            spec.assert_true(w.chase_clock >= life.CHASE_AGAIN && w.chase_clock <= life.CHASE_AGAIN + life.CHASE_AGAIN_SPREAD)
+        }
+        w.chase_clock = 0.0
+        life.dog_step(w, TICK, here, true)
+        life.dog_farmer(w, false, true, core.vec3(1.0, 0.0, 0.0))
+        life.dog_step(w, TICK, here, true)
+        spec.it("climbing on a machine ends a chase") callback {
+            spec.assert_eq(w.chase_hen, 0 - 1)
+            spec.assert_eq(w.dog_mode_now, life.DOG_RIDE)
+        }
+    }
+}
+
+places(fw: @keep ptr) {
+    spec.describe(fw, "where he goes") {
+        e = engine.engine_new()
+        w = small_life(e)
+        inside = core.vec3(0.0 - 18.0, 0.0, 0.0 - 12.0)
+        creatures.set_position(w.dog as *Flock, 0, core.vec3(0.0 - 17.0, 0.0, 0.0 - 11.0))
+        life.dog_farmer(w, true, false, core.vec3(0.0, 0.0, 0.0 - 1.0))
+        life.dog_step(w, TICK, inside, false)
+        spec.it("in the house with the farmer, he is put out on the step") callback {
+            p = life.dog_at(w)
+            spec.assert_false(life.in_house(p.x, p.z))
+            spec.assert_near(p.x, life.DOG_DOOR_X, 0.0001)
+        }
+        creatures.set_position(w.dog as *Flock, 0, core.vec3(life.DOG_BED_X + 0.1, 0.0, life.DOG_BED_Z))
+        life.dog_farmer(w, false, false, core.vec3(0.0, 0.0, 0.0 - 1.0))
+        w.coop_night = true
+        life.dog_step(w, TICK, core.vec3(0.0, 0.0, 0.0), false)
+        spec.it("at night, at his bed, he settles") callback {
+            spec.assert_eq(w.dog_mode_now, life.DOG_SLEEP)
+            spec.assert_true(w.dog_settled)
+        }
+        spec.it("and stays put while he sleeps") callback {
+            creatures.set_position(w.dog as *Flock, 0, core.vec3(0.0, 0.0, 0.0))
+            life.hold_dog(w)
+            spec.assert_near(life.dog_at(w).x, life.DOG_BED_X + 0.1, 0.0001)
+        }
+        w.coop_night = false
+        far_off = core.vec3(60.0, 0.0, 0.0)
+        creatures.set_position(w.dog as *Flock, 0, core.vec3(0.0, 0.0, 0.0))
+        life.dog_step(w, TICK, far_off, true)
+        spec.it("left far behind, he is put a step behind the farmer") callback { spec.assert_near(life.dog_at(w).x, 57.0, 0.001) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the dog (farm.life)")
+    order(fw)
+    chase(fw)
+    places(fw)
+    return spec.run_summary(fw)
+}

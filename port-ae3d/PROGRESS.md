@@ -375,9 +375,16 @@ missing.
    door slides down once all are in and up in the morning, when they come out
    one at a time. The original never had this (its door is a dark box and the
    hens roost in the run); PROMPT.md asks for it. `AMBERWICK_COOP_LOG=1`
-   prints how many are in. Partial: the dog does
-   not wait at the door, chase the hens, run beside the tractor or sleep by
-   his doghouse; the cows do not turn their heads to look or block the
+   prints how many are in. The dog's habits, in the original's order:
+   petted; waiting at the farmhouse door while the farmer is inside (put out
+   on the step if he followed him in); lying asleep by his doghouse at night;
+   running beside the machine (clear of its dodge reach while it cuts);
+   chasing the hen nearest the farmer every 20-45 s, then 28-70 s, with a
+   bark, the hens scattering from 5 m when he reaches her; napping; sitting;
+   following; put a step behind the farmer if he falls 14 m back. The hens
+   keep 2 m clear of his pusher always. Biscuit keeps the port's name (the
+   original's is Bramble). `AMBERWICK_DOG_LOG=1` prints what he is doing.
+   Partial: the cows do not turn their heads to look or block the
    farmer; no dust or pollen motes.
 8. Weather, time and sky: done (the running day and night, T for the time,
    lit windows, the lamps and the lantern, fireflies, shooting stars, sleep
@@ -449,6 +456,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_scythe (17) | farm.scythe over ae3d.viewmodel, headless | the swoosh: hidden at rest, shown through the stroke, faded after; brightest at the blade; gold and brighter with the Golden Scythe |
 | test_dodge (17) | farm.machines + farm.life over ae3d.creatures, no engine | each machine's reach from what it is doing; who is pushed out how far; how far each kind flees; nothing fled once it stops |
 | test_coop (18) | farm.life + farm.dressing over ae3d.creatures, headless | in at the door at dusk, the late ones put in, the door shut only once all are in, nothing laid from inside, out one at a time once the door is up; the door sliding |
+| test_dog (23) | farm.life over ae3d.creatures, headless | the order of his habits; the chase (not at night, not with the farmer still, not a hen in the coop, the bark, how long, the scatter, the next one, a ride ends it); out of the house, settling at his bed and staying, catching up |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound
@@ -462,7 +470,10 @@ showing when the scythe is put away, and never fading. The dodge with the
 cows shoved like hens, the dog left inside, the tractor's driver ignored and
 the flee never switched off. The coop with no late cut-off, the door shut at
 dusk, the hens out before the door is up, laying from inside, and the door
-never moving.
+never moving. The dog chasing at night, chasing hens in the
+coop, sleeping before waiting at the door, never scattering the hens and
+never catching up; and it found a real fault (held at the door when he
+went from waiting to sleeping).
 
 The fixed places to use moved out of main.ae into farm.uses for this; the
 machines' prompts stay with the machines in main.ae.

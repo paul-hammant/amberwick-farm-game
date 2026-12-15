@@ -787,6 +787,12 @@ live(f: *Farm, e: *Engine, delta: float) {
     }
     wk = null as ptr
     if f.scene != null { wk = (f.scene as *Scenery).wakes }
+    // the dog told where the farmer is: indoors, or on a machine
+    riding = f.driving != null
+    fwd = core.vec3(0.0, 0.0, 0.0 - 1.0)
+    if riding { fwd = machines.forward(f.driving as *Machine) }
+    indoors = f.player != null && !riding && life.in_house(feet.x, feet.z)
+    life.dog_farmer(w, indoors, riding, fwd)
     // out of a working machine's way (not on Low)
     low = screens.low_quality(f.screens as *Screens)
     if f.tractor != null {
@@ -803,6 +809,11 @@ live(f: *Farm, e: *Engine, delta: float) {
     }
     life.update(w, delta, feet, moving, machine, f.fields, l, wk, rules.owns(l, "hives"), rules.owns(l, "scarecrow"), daytime.raining(f.day as *Daytime))
     g = f.hud as *GameHud
+    if w.dog_barked { sound.bark(s) }
+    if core.env_int("AMBERWICK_DOG_LOG", 0) != 0 && ((f.time * 2.0) as int) != (((f.time - delta) * 2.0) as int) {
+        dp = life.dog_at(w)
+        println("dog t=${f.time} mode ${w.dog_mode_now} at ${dp.x},${dp.z} farmer ${feet.x},${feet.z} chase ${w.chase_hen} in ${w.chase_clock}")
+    }
     if w.egg_found {
         sound.pop(s, 0.9)
         gamehud.say(g, "An egg!  +$${rules.dollars(rules.good_price(l, rules.EGG))} at the trailer")
