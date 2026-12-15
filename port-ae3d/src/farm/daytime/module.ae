@@ -1,8 +1,9 @@
 // farm.daytime: the farm's day and its weather, after the original's
 // src/world/suntime.js, light.js and weather.js.
 //
-// - The clock: a day of fifteen minutes from six in the morning to eight at
-//   night, and a night of two (data.js CLOCK), the sky's look by the hour
+// - The clock: a day of fifteen minutes from six in the morning to the
+//   sun's setting (the engine's sun is up from six to six), and a night of
+//   two (data.js CLOCK), the sky's look by the hour
 //   from the palette (ae3d.skypalette). T jumps to the next of morning,
 //   noon, golden hour, sunset and night. AMBERWICK_HOUR holds the hour.
 // - At night the farmhouse's windows glow, the yard lamp and the coop's
@@ -34,10 +35,10 @@ extern cos(x: float) -> float
 extern sqrt(x: float) -> float
 extern atan2(y: float, x: float) -> float
 
-const DAY_SECONDS = 900.0      // six in the morning to eight at night
-const NIGHT_SECONDS = 120.0    // eight at night to six in the morning
+const DAY_SECONDS = 900.0      // six in the morning to dusk
+const NIGHT_SECONDS = 120.0    // dusk to six in the morning
 const DAWN = 6.0
-const DUSK = 20.0
+const DUSK = 18.6
 
 var g_seed = 2024
 
@@ -209,16 +210,16 @@ clock_text(d: *Daytime) -> string {
 // T: on to the next of morning, noon, golden hour, sunset and night.
 next_look(d: *Daytime) {
     h = d.hour
-    if h < 7.0 || h >= 23.0 {
+    if h < 7.0 || h >= 22.0 {
         d.hour = 8.0
     } else if h < 12.0 {
         d.hour = 12.0
     } else if h < 16.5 {
         d.hour = 16.5
-    } else if h < 19.2 {
-        d.hour = 19.2
+    } else if h < 17.6 {
+        d.hour = 17.6
     } else {
-        d.hour = 23.0
+        d.hour = 22.0
     }
 }
 
@@ -231,8 +232,8 @@ asleep(d: *Daytime) -> bool { return d.sleeping >= 0.0 }
 
 // The hour's light for how night it is: 0 by day, 1 deep in the night.
 night_of(hour: float) -> float {
-    if hour >= 21.0 || hour < 4.5 { return 1.0 }
-    if hour >= 19.3 { return (hour - 19.3) / 1.7 }
+    if hour >= 19.2 || hour < 4.5 { return 1.0 }
+    if hour >= 17.9 { return (hour - 17.9) / 1.3 }
     if hour < 6.2 { return 1.0 - (hour - 4.5) / 1.7 }
     return 0.0
 }

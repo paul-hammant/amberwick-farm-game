@@ -303,6 +303,101 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
   buys the crown. `AMBERWICK_USE_LOG=1` prints what the eye is on.
 - Shots: shots/r-title, r-pause, r-fishing, r-continue, r-bell, r-crown.
 
+## Phase 10: polish (done, with what is left listed below)
+
+- The third-person view (V on foot) with the voxel farmer: straw hat, check
+  shirt, overalls, the sack on his hip; legs striding, the scythe arm
+  swinging with the swing, bending to gather; seated in the tractor's and
+  the combine's cabs in their chase and high views. Five camera views: first
+  person, third person, chase, cab, high.
+- Footsteps at the walker's pace, birdsong by day, crickets by night; hens
+  home to the coop after dark, butterflies resting; softer fireflies.
+- The combine's straw rows laid run by run at its chute (a ribbon following a
+  marker had drawn a stray triangle across the sky).
+- The day's hours lined up with the engine's sun (up six to six): the
+  sunset look at 17:36, full night from 19:12, bed from half past five.
+- Final shots, both renderers, the same view at four hours: shots/f-golden
+  (16:30), f-noon, f-sunset (17:36), f-night (22:00); and the third-person
+  farmer (shots/t-third), the tractor with the farmer in the cab
+  (m-tractor), the combine (m-combine).
+- Frame rate with everything in: Vulkan 109-120 fps; OpenGL about 25
+  (ENGINE_GAPS.md 4).
+
+### PROMPT.md, section by section
+
+Done means in the game and seen on both renderers; partial says what is
+missing.
+
+1. The feeling: done (late-summer valley, barn, lit farmhouse, the dog,
+   the farm growing as money comes).
+2. The core loop: done (cut with swoosh, crunch, dip and count; gather with
+   the rising pop; sell with the pour and the coins; grow; repeat; golden
+   ears at 1 in 400, worth 10x, with a chime).
+3. The farm and the world: done (one open world, rolling hills and hedged
+   patchwork to a hazy horizon; farmhouse to walk into with bed, table,
+   stove and lamp; barn, shed, trailer, stall, well, coop, doghouse, bales,
+   fences, yard lamp; six fields joined by two-track lanes, bought at FOR
+   SALE signs; the pond with reeds, lily pads, jumping fish and the jetty;
+   the windmill and the windpump turning in the gusts; the far village;
+   birches, oaks, poplar rows, hedges, dry stone walls, wildflower drifts).
+   Partial: the bought field's sign comes down with a sparkle but no gate
+   swings; laundry is posts and a line without cloths; no chimney smoke, no
+   weather vane; no short grass near the player (ae3d.grass is there for it).
+4. Crops: done (28,400 clumps over six fields, instanced, wind and gust
+   sheen in the vertex hook, bending from the farmer and the machines,
+   clean cuts, green-to-gold regrowth, four cheaper shapes by distance, each
+   crop its own shape and colour, GPU particles for the bits).
+5. Tools and machines: done (the scythe and its upgrades and the Golden
+   Scythe's numbers; bigger sack and cart; the tractor with its cutter,
+   trailer, hopper, wide cutter, bigger trailer and engine; the combine with
+   reel, header, tank, straw rows and unloading arm; the Big Harvest bell).
+   Partial: the Golden Scythe has no gold trail; animals do not step out of a
+   machine's way (they are not cut either).
+6. Cameras and controls: done (five views, V switches; mouse look with and
+   without the lock; every key in the brief; prompt pills with the key, the
+   action and the price). Partial: the camera choice is kept for the session,
+   not saved.
+7. Life: done (ten hens that scatter and lay eggs; five named cows milked
+   once a day; Biscuit the dog who follows, stops, wags and is petted;
+   sheep, ducks, horses, a cat; crows that raid the fields, chased by the
+   farmer or a machine, turned away by the scarecrow; butterflies, rabbits,
+   bird flocks, jumping fish, fireflies; beehives filling with honey).
+   Partial: the hens go home at night but there is no coop door; the dog does
+   not wait at the door, chase the hens, run beside the tractor or sleep by
+   his doghouse; the cows do not turn their heads to look or block the
+   farmer; no dust or pollen motes.
+8. Weather, time and sky: done (the running day and night, T for the time,
+   lit windows, the lamps and the lantern, fireflies, shooting stars, sleep
+   with the morning report, showers and storms with thunder, growth and bites
+   in rain, the rain muffled indoors, the rainbow, cloud shadows).
+9. Beyond cutting: done (fishing with its four fish, too early and got away;
+   the miller's orders; the journal's 14 goals; 12 milestones; the next-goal
+   chip).
+10. Progression and economy: done (prices by crop and good; the skill tree
+    with combos; the full shop; the Harvest Crown with the win screen,
+    fireworks, the crown on the barn and the village's evening fireworks;
+    `AMBERWICK_ALL` for the debug start). Pacing follows the original's
+    prices; it has not been timed by hand.
+11. Look: done at golden hour (low sun, long soft shadows, warm haze, voxel
+    style with colour variation per box). Partial: no contact-line darkening
+    under props.
+12. Sound: done (all synthesised: wind, birdsong, crickets, footsteps,
+    swoosh, crunch, gather pops, pour, coins, chimes, the diesel, clucks,
+    moos, a bark, caws, rain, thunder, a calm music loop on M). Partial: no
+    combine reel thrum, sheep or duck voices, or fireworks bangs; nobody has
+    heard any of it yet (the Mac's volume was down).
+13. UI: done (title with New Game and Continue, how to play, pause, settings
+    with volume, music, sensitivity, quality and frame rate; money, sack bar,
+    field and %, next-goal chip, skill points, machine bar, time; round
+    minimap; photo mode; tutorial hints; saves every 30 s and on quitting,
+    Continue). Partial: no loading screen (the world builds before the first
+    frame); Quality Low only shortens the shadows.
+14. Technical rules (as they apply to the port): Aether and ae3d only, no
+    asset files, a debug start through the environment (`farm.debug`), tests
+    for the rules (122 checks in three suites, each shown to fail when the rule
+    breaks).
+
 ## Next
 
-Phase 10: polish.
+The partial items above, a hands-on pass over the feel (the swing, the
+driving, the fishing), and listening to the sound.

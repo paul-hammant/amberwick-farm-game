@@ -154,14 +154,14 @@ day_palette() -> *Palette {
             fog_range(170.0, 1900.0)
             look(1.05, 1.0, 0.92, 1.02, 1.03)
         }
-        key(19.0) {
+        key(17.6) {
             sun(1.0, 0.55, 0.30, 1.1)
             tint(1.0, 0.60, 0.40, 0.25)
             fog(0.95, 0.66, 0.48)
             fog_range(90.0, 1100.0)
             look(1.08, 0.96, 0.88, 1.1, 1.05)
         }
-        key(22.5) {
+        key(20.0) {
             sun(0.55, 0.65, 1.0, 1.0)
             ambient(0.25, 0.30, 0.55, 0.006)
             fog(0.10, 0.13, 0.22)
@@ -1254,10 +1254,10 @@ update(state: ptr, go: *GameObject, delta: float) {
                 if a == (f.tractor_use as *usable.Action) { board(f, e, f.tractor as *Machine) }
                 if f.life != null { use_life(f, a as ptr) }
                 if a == (f.bed as *usable.Action) {
-                    if f.hour >= 18.0 || f.hour < 5.0 {
+                    if f.hour >= 17.5 || f.hour < 5.0 {
                         daytime.sleep(f.day as *Daytime)
                     } else {
-                        gamehud.say(f.hud as *GameHud, "Too early for bed - sleep after six in the evening")
+                        gamehud.say(f.hud as *GameHud, "Too early for bed - sleep after half past five")
                     }
                 }
                 if a == (f.combine_use as *usable.Action) { board(f, e, f.combine as *Machine) }
