@@ -1,0 +1,108 @@
+// The scythe's swoosh (farm.scythe): when through a swing it shows, how its
+// light runs along it, and the Golden Scythe's gold. The fade and the light
+// alone, then the scythe made on an engine that is never run (no window),
+// swung by stepping it.
+
+import std.spec
+import ae3d.core
+import ae3d.engine
+import ae3d.core (Model)
+import std.list
+import farm.scythe
+import farm.scythe (Scythe)
+
+const TICK = 0.016
+
+piece(s: *Scythe, i: int) -> *Model { return list.list_get_raw(s.streak, i) as *Model }
+
+alpha_of(m: *Model) -> float { return core.model_material_at(m, 0).alpha }
+
+// The red channel of piece i's light.
+light_of(m: *Model) -> float { return core.model_material_at(m, 0).emissive.x }
+
+last(s: *Scythe) -> int { return list.list_size(s.streak) - 1 }
+
+// Steps until the swing is `share` of the way through.
+step_to(s: *Scythe, share: float) {
+    while scythe.swinging(s) && s.swing_t / s.swing_len < share {
+        _hit = scythe.step(s, TICK)
+    }
+}
+
+fade(fw: @keep ptr) {
+    spec.describe(fw, "when the swoosh shows") {
+        spec.it("not at rest") callback { spec.assert_near(scythe.streak_fade(0.0 - 1.0), 0.0, 0.0001) }
+        spec.it("not at the start of the wind-up") callback { spec.assert_near(scythe.streak_fade(0.05), 0.0, 0.0001) }
+        spec.it("all of it through the stroke") callback {
+            spec.assert_near(scythe.streak_fade(0.35), 1.0, 0.0001)
+            spec.assert_near(scythe.streak_fade(0.55), 1.0, 0.0001)
+        }
+        spec.it("fading after the stroke") callback {
+            f = scythe.streak_fade(0.70)
+            spec.assert_true(f > 0.0 && f < 1.0)
+        }
+        spec.it("gone well before the swing ends") callback { spec.assert_near(scythe.streak_fade(0.90), 0.0, 0.0001) }
+    }
+}
+
+light(fw: @keep ptr) {
+    spec.describe(fw, "its light along it") {
+        spec.it("brightest at the blade") callback { spec.assert_near(scythe.streak_piece_light(9, 10), 1.0, 0.0001) }
+        spec.it("dim at the tail") callback { spec.assert_true(scythe.streak_piece_light(0, 10) < 0.05) }
+        spec.it("rising all the way") callback {
+            k = 1
+            rising = true
+            while k < 10 {
+                if scythe.streak_piece_light(k, 10) <= scythe.streak_piece_light(k - 1, 10) { rising = false }
+                k = k + 1
+            }
+            spec.assert_true(rising)
+        }
+    }
+}
+
+held(fw: @keep ptr) {
+    spec.describe(fw, "the scythe's swoosh") {
+        s = scythe.scythe(engine.engine_new())
+        n = list.list_size(s.streak)
+        spec.it("is made of pieces") callback { spec.assert_eq(n, scythe.STREAK_PIECES) }
+        spec.it("added to the frame, not over it") callback { spec.assert_eq(piece(s, 0).blend, core.BLEND_ADD) }
+        spec.it("hidden at rest") callback {
+            spec.assert_false(piece(s, last(s)).visible)
+            spec.assert_near(alpha_of(piece(s, last(s))), 0.0, 0.0001)
+        }
+        warm = light_of(piece(s, last(s)))
+        warm_tail = light_of(piece(s, 0))
+        _go = scythe.swing(s, 0.42)
+        step_to(s, 0.45)
+        spec.it("showing mid-stroke") callback {
+            spec.assert_true(piece(s, last(s)).visible)
+            spec.assert_near(alpha_of(piece(s, last(s))), scythe.STREAK_ALPHA, 0.0001)
+        }
+        spec.it("brighter at the blade than at the tail") callback { spec.assert_true(warm > warm_tail * 4.0) }
+        scythe.set_visible(s, false)
+        spec.it("hidden with the scythe") callback { spec.assert_false(piece(s, last(s)).visible) }
+        scythe.set_visible(s, true)
+        step_to(s, 1.1)
+        spec.it("hidden again once the swing is over") callback { spec.assert_false(piece(s, last(s)).visible) }
+        scythe.set_golden(s, true)
+        gold = light_of(piece(s, last(s)))
+        _again = scythe.swing(s, 0.42)
+        step_to(s, 0.45)
+        spec.it("brighter with the Golden Scythe") callback {
+            spec.assert_true(gold > warm)
+            spec.assert_near(alpha_of(piece(s, last(s))), scythe.GOLD_ALPHA, 0.0001)
+        }
+        scythe.set_golden(s, false)
+        spec.it("and warm again without it") callback { spec.assert_near(light_of(piece(s, last(s))), warm, 0.0001) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the scythe's swoosh (farm.scythe)")
+    fade(fw)
+    light(fw)
+    held(fw)
+    return spec.run_summary(fw)
+}

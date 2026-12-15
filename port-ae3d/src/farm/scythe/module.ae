@@ -4,11 +4,18 @@
 // the original's (src/farmer/tools.js): a wind-up back to the right for the
 // first quarter, the stroke across to the left, and back to rest; the cut
 // lands 44% of the way through it.
+//
+// Behind the blade through the stroke, the original's swoosh: a thin band of
+// added light along the arc the blade sweeps, brightest at the blade and gone
+// at its tail, warm (#ffbe66); with the Golden Scythe it is gold and brighter
+// (the shop promises "a gold trail"). It is held in the hand like the blade,
+// so it turns with it; it fades in on the wind-up and out after the stroke.
 
 import ae3d.core
 import ae3d.engine
 import ae3d.loader
 import ae3d.viewmodel
+import std.list
 
 extern sin(x: float) -> float
 extern cos(x: float) -> float
@@ -17,12 +24,131 @@ const WIND_SHARE = 0.24        // of the swing, winding up
 const STROKE_SHARE = 0.33      // the stroke
 const CUT_AT = 0.44            // where in the swing the blade meets the crop
 
+// The swoosh: STREAK_PIECES pieces of a band from radius STREAK_R0 to
+// STREAK_R1 about the hand, a little under the blade, from the blade's tip
+// back STREAK_SPAN radians against the stroke. Its brightest alpha, warm and
+// golden.
+const STREAK_PIECES = 18
+const STREAK_R0 = 0.93
+const STREAK_R1 = 1.03
+const STREAK_Y = 0.0 - 0.39
+const STREAK_TIP = 0.36        // the blade's tip, radians left of straight ahead
+const STREAK_SPAN = 0.95
+const STREAK_ALPHA = 0.30
+const GOLD_ALPHA = 0.55
+const STREAK = 0xffbe66
+const GOLD = 0xffcc33
+
 struct Scythe {
     vm: ptr                    // *ViewModel
     swing_t: float             // seconds into the swing, < 0 at rest
     swing_len: float           // this swing's seconds
     cut_done: bool
     stage: int                 // 0 rest, 1 wind, 2 stroke, 3 back
+    streak: ptr                // list of *Model, the swoosh's pieces, tail first
+    golden: bool
+    shown: bool
+}
+
+// How much of the swoosh shows `share` of the way through a swing (0 to 1):
+// in from halfway through the wind-up to just after it, out from just after
+// the stroke to a quarter-swing later; none at rest (share < 0).
+streak_fade(share: float) -> float {
+    if share < 0.0 { return 0.0 }
+    stroke_end = WIND_SHARE + STROKE_SHARE
+    k_in = ramp(share, WIND_SHARE * 0.5, WIND_SHARE + 0.05)
+    k_out = 1.0 - ramp(share, stroke_end + 0.02, stroke_end + 0.26)
+    if k_in < k_out { return k_in }
+    return k_out
+}
+
+ramp(x: float, a: float, b: float) -> float {
+    if x <= a { return 0.0 }
+    if x >= b { return 1.0 }
+    return (x - a) / (b - a)
+}
+
+// How bright piece `i` of `n` is, tail (0) to the blade (n - 1): a thin
+// bright head and a long tail, as the original's k squared.
+streak_piece_light(i: int, n: int) -> float {
+    k = ((i as float) + 1.0) / (n as float)
+    return k * k
+}
+
+hexc(h: int, c: int) -> float {
+    if c == 0 { return ((h / 65536) % 256) as float / 255.0 }
+    if c == 1 { return ((h / 256) % 256) as float / 255.0 }
+    return (h % 256) as float / 255.0
+}
+
+// Piece i of the band: from angle a0 to a1 (radians left of straight ahead,
+// about the hand), flat, facing up and down.
+streak_piece(a0: float, a1: float) -> *Model {
+    mesh = core.mesh_create()
+    up = core.vec3(0.0, 1.0, 0.0)
+    j = 0
+    while j <= 3 {
+        a = a0 + (a1 - a0) * (j as float) / 3.0
+        sx = 0.0 - sin(a)
+        sz = 0.0 - cos(a)
+        _i = core.mesh_push_vertex(mesh, core.vec3(sx * STREAK_R0, STREAK_Y, sz * STREAK_R0), 0.0, 0.0, up)
+        _o = core.mesh_push_vertex(mesh, core.vec3(sx * STREAK_R1, STREAK_Y + 0.03, sz * STREAK_R1), 1.0, 0.0, up)
+        j = j + 1
+    }
+    j = 0
+    while j < 3 {
+        b = j * 2
+        core.mesh_push_triangle(mesh, b, b + 1, b + 3)
+        core.mesh_push_triangle(mesh, b, b + 3, b + 2)
+        j = j + 1
+    }
+    m = core.model_new()
+    core.model_set_mesh(m, mesh)
+    core.model_matte(m, 0.0, 0.0, 0.0)
+    core.model_set_double_sided(m, true)
+    core.model_set_blend(m, core.BLEND_ADD)
+    core.model_set_casts_shadow(m, false)
+    core.model_set_alpha(m, 0.0)
+    core.model_recalculate_bounds(m)
+    return m
+}
+
+// The swoosh's colour on every piece: warm, or gold.
+streak_colour(s: *Scythe) {
+    c = STREAK
+    strength = 1.6
+    if s.golden {
+        c = GOLD
+        strength = 2.6
+    }
+    n = list.list_size(s.streak)
+    i = 0
+    while i < n {
+        m = list.list_get_raw(s.streak, i) as *Model
+        core.model_set_emissive(m, hexc(c, 0), hexc(c, 1), hexc(c, 2), strength * streak_piece_light(i, n))
+        i = i + 1
+    }
+}
+
+// The Golden Scythe owned or not.
+set_golden(s: *Scythe, on: bool) {
+    if s.golden == on { return }
+    s.golden = on
+    streak_colour(s)
+}
+
+streak_show(s: *Scythe, share: float) {
+    most = STREAK_ALPHA
+    if s.golden { most = GOLD_ALPHA }
+    a = most * streak_fade(share)
+    n = list.list_size(s.streak)
+    i = 0
+    while i < n {
+        m = list.list_get_raw(s.streak, i) as *Model
+        core.model_set_alpha(m, a)
+        m.visible = a > 0.001 && s.shown
+        i = i + 1
+    }
 }
 
 // (unused) A box in the hand's space: centred at (x, y, z), w x h x d, turned
@@ -66,6 +192,8 @@ scythe(e: *Engine) -> *Scythe {
     s.swing_len = 0.42
     s.cut_done = true
     s.stage = 0
+    s.golden = false
+    s.shown = true
     hand = v(0.36, 0.0 - 0.30, 0.0 - 0.42)
     collar_at = v(0.20, 0.0 - 0.36, 0.0 - 1.02)
     // the snath: dark stained beech from the right hand forward to the blade
@@ -112,7 +240,19 @@ scythe(e: *Engine) -> *Scythe {
         prev = here
         k = k + 1
     }
+    s.streak = list.list_new()
+    k = 0
+    while k < STREAK_PIECES {
+        a1 = STREAK_TIP - STREAK_SPAN * ((STREAK_PIECES - 1 - k) as float) / (STREAK_PIECES as float)
+        a0 = a1 - STREAK_SPAN / (STREAK_PIECES as float)
+        piece = streak_piece(a0, a1)
+        viewmodel.hold(vm, piece)
+        list.list_add_raw(s.streak, piece as ptr)
+        k = k + 1
+    }
     s.vm = vm as ptr
+    streak_colour(s)
+    streak_show(s, 0.0 - 1.0)
     return s
 }
 
@@ -153,7 +293,12 @@ step(s: *Scythe, delta: float) -> bool {
         s.swing_t = 0.0 - 1.0
         s.stage = 0
     }
+    streak_show(s, s.swing_t / s.swing_len)
     return hit
 }
 
-set_visible(s: *Scythe, on: bool) { viewmodel.viewmodel_set_visible(s.vm as *ViewModel, on) }
+set_visible(s: *Scythe, on: bool) {
+    viewmodel.viewmodel_set_visible(s.vm as *ViewModel, on)
+    s.shown = on
+    streak_show(s, s.swing_t / s.swing_len)
+}

@@ -340,9 +340,13 @@ missing.
    SALE signs; the pond with reeds, lily pads, jumping fish and the jetty;
    the windmill and the windpump turning in the gusts; the far village;
    birches, oaks, poplar rows, hedges, dry stone walls, wildflower drifts).
-   Partial: the bought field's sign comes down with a sparkle but no gate
-   swings; laundry is posts and a line without cloths; no chimney smoke, no
-   weather vane; no short grass near the player (ae3d.grass is there for it).
+   Since done (farm.meadow, farm.dressing): short grass near the farmer
+   (ae3d.grass, kept off the fields, yard, pond and wheel tracks, fading out
+   by 26 m, off on Low); a gate in all 13 fence gaps (the yard's and the
+   pasture's swing open within 9 m, a field's when it is bought); five cloths
+   on the laundry line (moved west of the house: the original's ran through
+   the tool shed); the farmhouse chimney's smoke drifting downwind; the barn's
+   weather vane. The original's barn smoke (no chimney there) is left out.
 4. Crops: done (28,400 clumps over six fields, instanced, wind and gust
    sheen in the vertex hook, bending from the farmer and the machines,
    clean cuts, green-to-gold regrowth, four cheaper shapes by distance, each
@@ -351,12 +355,13 @@ missing.
    Scythe's numbers; bigger sack and cart; the tractor with its cutter,
    trailer, hopper, wide cutter, bigger trailer and engine; the combine with
    reel, header, tank, straw rows and unloading arm; the Big Harvest bell).
-   Partial: the Golden Scythe has no gold trail; animals do not step out of a
-   machine's way (they are not cut either).
+   Since done: the swoosh behind the blade (the original's warm additive
+   streak, held in the hand so it turns with the blade), gold and brighter
+   with the Golden Scythe. Partial: animals do not step out of a machine's
+   way (they are not cut either).
 6. Cameras and controls: done (five views, V switches; mouse look with and
    without the lock; every key in the brief; prompt pills with the key, the
-   action and the price). Partial: the camera choice is kept for the session,
-   not saved.
+   action and the price; the camera choice is saved).
 7. Life: done (ten hens that scatter and lay eggs; five named cows milked
    once a day; Biscuit the dog who follows, stops, wags and is petted;
    sheep, ducks, horses, a cat; crows that raid the fields, chased by the
@@ -421,10 +426,12 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 |---|---|---|
 | test_rules (30) | the rules alone | prices, the sack, selling, XP, regrowth, money text |
 | test_progress (53) | the rules alone | shop, skills, fields, goals, milestones, next goal |
-| test_orders_saves (39) | rules + save text | the miller's orders, a save round-tripped |
+| test_orders_saves (41) | rules + save text | the miller's orders, a save round-tripped, the camera choice in it and an older save without it |
 | test_controls (32) | farm over ae3d.input, headless | no farm action shares an engine action's name; keys and buttons read back as bound |
 | test_screens (6) | farm.screens over ae3d.menu, headless | title, New Game, then the shop stays open and buys |
 | test_signs (9) | farm.fieldsigns over ae3d.usable, headless | which sign is in focus from where, the 0.6 s hold, a bought field's sign gone |
+| test_dressing (8) | farm.dressing, headless | which gates open: the yard's within 9 m, a field's when bought |
+| test_scythe (17) | farm.scythe over ae3d.viewmodel, headless | the swoosh: hidden at rest, shown through the stroke, faded after; brightest at the blade; gold and brighter with the Golden Scythe |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound
@@ -432,7 +439,9 @@ again, the screens against the code before the menu fix, the signs with no
 hold, a longer reach and a sign left standing; the uses with eight faults
 (the bed's and bell's holds, the stall's and trailer's reach, the bell and the
 rod's switches, which, the bed's hour); the rule suites with the bigger
-sack's capacity changed.
+sack's capacity changed; the gates with a longer reach, a field gate always
+open and the field index off by one; the swoosh with the gold ignored, left
+showing when the scythe is put away, and never fading.
 
 The fixed places to use moved out of main.ae into farm.uses for this; the
 machines' prompts stay with the machines in main.ae.

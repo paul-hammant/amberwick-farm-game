@@ -1117,6 +1117,7 @@ update(state: ptr, go: *GameObject, delta: float) {
         } else {
             want_swing = p.locked && input.held(keys, "swing") && !fishing.active(f.fishing as *Fishing)
             if f.demo == 1 { want_swing = f.time > 1.0 && f.time < 3.4 }
+            scythe.set_golden(sy, rules.owns(l, "goldenscythe") || core.env_int("AMBERWICK_GOLDEN", 0) != 0)
             if want_swing && scythe.swing(sy, rules.swing_seconds(l, f.stacks, f.cutting_run)) { sound.swoosh(s) }
         }
         if input.pressed(keys, "skills") || (f.demo == 4 && f.time > 1.0) { screens.open_skills(sc, e) }
