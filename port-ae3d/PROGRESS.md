@@ -152,7 +152,31 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
 - Frame rate, all six fields: Vulkan 106-120 fps; OpenGL 25 fps in the yard
   and 38 from above (ENGINE_GAPS.md 4).
 
+## Set dressing (done)
+
+- `farm.nature`, after src/world/nature.js: 190 trees over the valley
+  (round oaks of five leaf chunks with a root flare, white birches with dark
+  rings, tall poplars) kept off the fields, yard, lanes, pond, stream,
+  pasture and the mill; the poplar row along lane A; hedges along five field
+  edges; the dry stone wall round the pumpkins; hedgerows patchworking the
+  hills on a 95 m grid out to 780 m; 260 cheap trees on the skyline;
+  wildflower drifts (red, blue, white, yellow heads on stems) along every
+  field edge, hidden past 90 m.
+- `farm.scenery`, after mills.js, props.js, water.js: the windmill on the
+  north-east hill (brick tower, cap, tail vane, four slatted sails turning
+  into the wind, faster in a gust); the windpump whose 18-slat fan spins and
+  whose rod pumps; the far village at (-330, 400), 34 houses and a church
+  with a spire; the Big Harvest bell's frame on the north-west ridge; the
+  pond (ae3d.water with ripples and wakes, 76 m), the plank jetty on posts,
+  reeds round the shore, lily pads.
+- `farm.vox` gained `keep()`: a model whose parts are kept and placed afresh
+  about a moving pivot by `vox.place` (an instance's transform is its whole
+  transform, so moving the model moves nothing).
+- The valley's wind now blows toward the north-east, from the yard to the
+  mill, so the sails face the farm (a mill heads into the wind).
+- Shots: shots/d-valley, d-windmill, d-pond, d-village.
+- Vulkan 120 fps in the yard; OpenGL 25 (unchanged, ENGINE_GAPS.md 4).
+
 ## Next
 
-Set dressing: trees, the pond's water, the windmill, the far village; then
 Phase 6: the tractor and the combine.

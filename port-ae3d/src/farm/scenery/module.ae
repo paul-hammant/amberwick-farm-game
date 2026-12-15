@@ -1,0 +1,365 @@
+// farm.scenery: what stands about the valley and moves, after the
+// original's src/world/mills.js, props.js and water.js. The windmill on the
+// north-east hill with four big slatted sails turning into the wind, the
+// windpump by the barley whose fan spins faster in a gust while its rod
+// pumps, the far village's roofs and church spire in the haze, the Big
+// Harvest bell's frame on the north-west ridge, and the pond south-west of
+// the yard: water (ae3d.water, with ripples and wakes), a plank jetty out
+// from the bank, reeds round the shore and lily pads on it.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.water
+import ae3d.water (Simulation)
+import ae3d.ripples
+import ae3d.wakes
+import farm.vox
+import farm.vox (VoxModel)
+import farm.land
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern sqrt(x: float) -> float
+extern atan2(y: float, x: float) -> float
+
+const BRICK = 0x9a6a4a
+const BRICK_DARK = 0x7a5238
+const WOOD = 0x7a5a3a
+const WOOD_DARK = 0x66492f
+const SAIL = 0xe8dcc0
+const SAIL_DARK = 0xc8b898
+const METAL = 0x5f5e58
+const CAP = 0x6b4a3a
+const STONE = 0x9a958a
+const PLANK = 0x8a6a48
+const PLANK_DARK = 0x6a4e34
+const REED = 0x6f8a3a
+const PAD = 0x688a36
+
+const MILL_X = 120.0
+const MILL_Z = 0.0 - 150.0
+const PUMP_X = 44.0
+const PUMP_Z = 0.0 - 44.0
+const BELL_X = 0.0 - 96.0
+const BELL_Z = 0.0 - 120.0
+
+var g_seed = 8812
+
+rnd() -> float {
+    g_seed = (g_seed * 1103515245 + 12345) & 2147483647
+    return (g_seed as float) / 2147483648.0
+}
+
+struct Scenery {
+    sails: ptr                 // *VoxModel, built about the hub
+    head: ptr                  // *VoxModel, the cap and tail, about the hub
+    fan: ptr                   // *VoxModel, the windpump's fan
+    rod: ptr                   // *VoxModel, its pump rod
+    hub: Vec3                  // the windmill's hub
+    pump_hub: Vec3
+    yaw: float                 // which way the heads face (into the wind)
+    sail_angle: float
+    fan_angle: float
+    sea: ptr                   // *Simulation, the pond
+    waves: ptr                 // *Ripples
+    wakes: ptr                 // *Wakes
+}
+
+// A box turned `a` about z round the origin, its middle at (x, y) before.
+spun(_ctx: ptr, x: float, y: float, z: float, w: float, h: float, d: float, hex: int, a: float) {
+    px = x * cos(a) - y * sin(a)
+    py = x * sin(a) + y * cos(a)
+    vox.box_rot(_ctx, px, py, z, w, h, d, hex, 0.0, 0.0, a)
+}
+
+// One sail along +y from the hub, turned `a`: a spar and a ladder of slats.
+sail(_ctx: ptr, a: float, len: float, wide: float) {
+    spun(_ctx, 0.0, len * 0.5 + 0.3, 0.0, 0.2, len, 0.14, WOOD_DARK, a)
+    k = 0
+    while k < 7 {
+        y = 0.8 + (k as float) / 6.0 * (len - 1.3)
+        hex = SAIL
+        if k % 2 == 0 { hex = SAIL_DARK }
+        spun(_ctx, wide * 0.5, y, 0.03, wide, 0.8, 0.07, hex, a)
+        k = k + 1
+    }
+    spun(_ctx, wide * 0.5, len - 0.15, 0.03, wide, 0.18, 0.1, WOOD_DARK, a)
+}
+
+scenery(e: *Engine) -> *Scenery {
+    sc = heap.new(Scenery)
+    // ── the windmill ──
+    my = land.ground_at(MILL_X, MILL_Z)
+    _tower = vox.model(e, "Windmill") {
+        cyl(MILL_X, my - 0.2, MILL_Z, 2.5, 1.2, STONE)
+        cyl(MILL_X, my + 1.0, MILL_Z, 2.25, 7.4, BRICK)
+        k = 0
+        while k < 8 {
+            a = (k as float) / 8.0 * 6.2832
+            box_turned(MILL_X + cos(a) * 2.25, my + 1.0, MILL_Z + sin(a) * 2.25, 0.3, 7.4, 0.3, BRICK_DARK, 0.0 - a)
+            k = k + 1
+        }
+        cyl(MILL_X, my + 8.4, MILL_Z, 2.05, 0.35, WOOD_DARK)
+        box(MILL_X, my, MILL_Z + 2.4, 1.2, 1.9, 0.2, WOOD_DARK)
+        box(MILL_X - 1.6, my + 4.2, MILL_Z + 1.6, 0.5, 0.7, 0.2, 0x5c5c55)
+        box(MILL_X + 1.6, my + 4.2, MILL_Z - 1.6, 0.5, 0.7, 0.2, 0x5c5c55)
+        solid(MILL_X, my + 4.0, MILL_Z, 4.4, 8.0, 4.4, 0.0)
+    }
+    sc.hub = core.vec3(MILL_X, my + 8.75, MILL_Z)
+    sc.head = vox.model(e, "Windmill cap") {
+        keep()
+        jitter(0.0)
+        cyl(0.0, 0.0, 0.0, 1.8, 0.9, CAP)
+        ball(0.0, 0.95, 0.0, 1.4, CAP)
+        box_rot(0.0, 0.45, 2.0, 0.5, 0.5, 1.4, METAL, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.3, 0.0 - 2.6, 0.16, 0.16, 3.4, METAL, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.3, 0.0 - 4.1, 0.1, 1.5, 1.6, SAIL_DARK, 0.0, 0.0, 0.0)
+    } as ptr
+    sc.sails = vox.model(e, "Windmill sails") {
+        keep()
+        jitter(0.04)
+        k = 0
+        while k < 4 {
+            sail((k as float) * 1.5708, 8.2, 1.9)
+            k = k + 1
+        }
+        box_rot(0.0, 0.0, 0.0, 0.7, 0.7, 0.5, WOOD_DARK, 0.0, 0.0, 0.7854)
+    } as ptr
+
+    // ── the windpump ──
+    py = land.ground_at(PUMP_X, PUMP_Z)
+    _pump = vox.model(e, "Windpump") {
+        sx = 0 - 1
+        while sx <= 1 {
+            sz = 0 - 1
+            while sz <= 1 {
+                box_rot(PUMP_X + (sx as float) * 0.75, py + 2.8, PUMP_Z + (sz as float) * 0.75, 0.16, 5.6, 0.16, WOOD,
+                        (sz as float) * 0.12, 0.0, 0.0 - (sx as float) * 0.12)
+                sz = sz + 2
+            }
+            sx = sx + 2
+        }
+        k = 0
+        while k < 3 {
+            y = py + 1.4 + (k as float) * 1.6
+            w = 1.7 - (k as float) * 0.3
+            box(PUMP_X, y, PUMP_Z - w * 0.45, w, 0.1, 0.1, WOOD)
+            box(PUMP_X, y, PUMP_Z + w * 0.45, w, 0.1, 0.1, WOOD)
+            box(PUMP_X - w * 0.45, y, PUMP_Z, 0.1, 0.1, w, WOOD)
+            box(PUMP_X + w * 0.45, y, PUMP_Z, 0.1, 0.1, w, WOOD)
+            k = k + 1
+        }
+        cyl(PUMP_X, py, PUMP_Z, 0.6, 0.5, STONE)
+        box_rot(PUMP_X, py + 0.35, PUMP_Z + 1.2, 1.6, 0.7, 0.9, 0x6f8a9a, 0.0, 0.0, 0.0)
+        solid(PUMP_X, py + 2.0, PUMP_Z, 2.0, 4.0, 2.0, 0.0)
+    }
+    sc.pump_hub = core.vec3(PUMP_X, py + 5.5, PUMP_Z)
+    sc.fan = vox.model(e, "Windpump fan") {
+        keep()
+        jitter(0.0)
+        k = 0
+        while k < 18 {
+            a = (k as float) / 18.0 * 6.2832
+            hex = SAIL
+            if k % 2 == 0 { hex = SAIL_DARK }
+            box_rot(cos(a) * 1.3, sin(a) * 1.3, 0.35, 0.72, 0.2, 0.06, hex, 0.0, 0.0, a)
+            k = k + 1
+        }
+        box_rot(0.0, 0.0, 0.0, 0.3, 0.3, 0.8, METAL, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.1, 0.0 - 1.9, 0.12, 1.2, 2.2, SAIL_DARK, 0.0, 0.0, 0.0)
+    } as ptr
+    sc.rod = vox.model(e, "Windpump rod") {
+        keep()
+        jitter(0.0)
+        box_rot(0.0, 0.0 - 1.6, 0.0, 0.09, 3.2, 0.09, METAL, 0.0, 0.0, 0.0)
+        box_rot(0.0, 0.0 - 0.2, 0.0, 0.22, 0.22, 0.22, 0x5c5c55, 0.0, 0.0, 0.0)
+    } as ptr
+
+    // ── the Big Harvest bell's frame, on the north-west ridge ──
+    by = land.ground_at(BELL_X, BELL_Z)
+    _bell = vox.model(e, "Bell frame") {
+        box(BELL_X, by - 0.25, BELL_Z, 4.6, 0.55, 3.2, 0x8a857a)
+        box(BELL_X - 1.7, by, BELL_Z, 0.44, 4.3, 0.44, 0x6a4a30)
+        box(BELL_X + 1.7, by, BELL_Z, 0.44, 4.3, 0.44, 0x6a4a30)
+        box(BELL_X, by + 4.05, BELL_Z, 4.3, 0.38, 0.44, WOOD_DARK)
+        box_rot(BELL_X - 1.15, by + 3.35, BELL_Z, 0.26, 1.6, 0.26, WOOD_DARK, 0.0, 0.0, 0.62)
+        box_rot(BELL_X + 1.15, by + 3.35, BELL_Z, 0.26, 1.6, 0.26, WOOD_DARK, 0.0, 0.0, 0.0 - 0.62)
+        cyl(BELL_X, by + 2.3, BELL_Z, 0.5, 1.0, 0xb08d3a)
+        cyl(BELL_X, by + 3.3, BELL_Z, 0.34, 0.3, 0x8a6a2a)
+        solid(BELL_X - 1.7, by + 2.0, BELL_Z, 0.5, 4.0, 0.5, 0.0)
+        solid(BELL_X + 1.7, by + 2.0, BELL_Z, 0.5, 4.0, 0.5, 0.0)
+    }
+
+    village(e)
+    pond(e, sc)
+    sc.yaw = 0.0
+    return sc
+}
+
+// ── The far village ────────────────────────────────────────────────────
+
+village(e: *Engine) {
+    m = vox.model(e, "Village") {
+        jitter(0.08)
+        k = 0
+        while k < 34 {
+            a = rnd() * 6.2832
+            r = 7.0 + rnd() * 60.0
+            x = 0.0 - 330.0 + cos(a) * r
+            z = 400.0 + sin(a) * r
+            y = land.ground_at(x, z)
+            w = 2.6 + rnd() * 2.4
+            d = 2.4 + rnd() * 2.2
+            h = 2.0 + rnd() * 1.7
+            wall_hex = 0xd8cdb4
+            if rnd() < 0.5 { wall_hex = 0xc6b99e }
+            roof = 0x8a5a44
+            if rnd() < 0.5 { roof = 0x7a4a38 }
+            box(x, y - 0.4, z, w, h, d, wall_hex)
+            box_rot(x, y - 0.4 + h + 0.42, z - d * 0.26, w + 0.5, 0.24, d * 0.66, roof, 0.0 - 0.62, 0.0, 0.0)
+            box_rot(x, y - 0.4 + h + 0.42, z + d * 0.26, w + 0.5, 0.24, d * 0.66, roof, 0.62, 0.0, 0.0)
+            k = k + 1
+        }
+        cy = land.ground_at(0.0 - 330.0, 400.0)
+        box(0.0 - 330.0, cy - 0.4, 400.0, 5.2, 5.2, 7.4, 0xe2d8c2)
+        box_rot(0.0 - 330.0, cy + 5.5, 400.0 - 1.9, 5.8, 0.3, 4.8, 0x7a4a38, 0.0 - 0.7, 0.0, 0.0)
+        box_rot(0.0 - 330.0, cy + 5.5, 400.0 + 1.9, 5.8, 0.3, 4.8, 0x6a3a2c, 0.7, 0.0, 0.0)
+        box(0.0 - 330.0, cy + 1.3, 404.0, 2.1, 9.0, 2.1, 0xe2d8c2)
+        box_rot(0.0 - 330.0, cy + 11.4, 404.0 - 0.5, 2.0, 0.3, 2.4, 0x6a4a3a, 0.0 - 1.1, 0.0, 0.0)
+        box_rot(0.0 - 330.0, cy + 11.4, 404.0 + 0.5, 2.0, 0.3, 2.4, 0x5a3a2c, 1.1, 0.0, 0.0)
+        box(0.0 - 330.0, cy + 12.4, 404.0, 0.16, 1.5, 0.16, 0xc9a227)
+    }
+    if m.cubes != null { core.model_set_casts_shadow(m.cubes as *Model, false) }
+}
+
+// ── The pond ───────────────────────────────────────────────────────────
+
+pond(e: *Engine, sc: *Scenery) {
+    cx = land.POND_X
+    cz = land.POND_Z
+    wy = land.WATER_Y
+    sea = water.simulation_new(76.0, 0.02)
+    water.simulation_set_wave_scale(sea, 120.0)
+    water.simulation_set_color(sea, 0.02, 0.06, 0.05)
+    water.simulation_set_sky_capture(sea, true)
+    water.simulation_set_reflection(sea, 0.45)
+    water.simulation_set_normal_strength(sea, 1.4)
+    water.simulation_set_opacity(sea, 0.92)
+    water.simulation_set_shore(sea, 0.0, 0.0)
+    water.simulation_set_foam(sea, false, 0.0)
+    waves = ripples.ripples_new(256, 32.0, cx, cz)
+    water.simulation_set_ripples(sea, waves)
+    sc.wakes = wakes.wakes(waves) {
+        wake_fade(5.0)
+        wake_length(12.0)
+    } as ptr
+    surface = water.simulation_build(sea, 192)
+    if surface != null {
+        core.model_set_position(surface, cx, wy, cz)
+        engine.engine_add_model(e, surface)
+        sc.sea = sea as ptr
+        sc.waves = waves as ptr
+    }
+    // the jetty: from the bank at (-58, 97) out over the water to (-71, 113)
+    ax = land.JETTY_AX
+    az = land.JETTY_AZ
+    bx = land.JETTY_BX
+    bz = land.JETTY_BZ
+    dx = bx - ax
+    dz = bz - az
+    len = sqrt(dx * dx + dz * dz)
+    turn = atan2(dx, dz)
+    jy = land.JETTY_Y
+    _j = vox.model(e, "Jetty") {
+        jitter(0.08)
+        n = (len / 0.42) as int
+        k = 0
+        while k <= n {
+            t = (k as float) / (n as float)
+            hex = PLANK
+            if k % 3 == 1 { hex = PLANK_DARK }
+            box_turned(ax + dx * t, jy - 0.1, az + dz * t, land.JETTY_HW * 2.0, 0.1, 0.36, hex, turn)
+            k = k + 1
+        }
+        // the posts, in pairs, down into the water
+        p = 0
+        while p <= 5 {
+            t = (p as float) / 5.0
+            px = ax + dx * t
+            pz = az + dz * t
+            ox = cos(turn) * (land.JETTY_HW - 0.1)
+            oz = 0.0 - sin(turn) * (land.JETTY_HW - 0.1)
+            box(px + ox, jy - 2.3, pz + oz, 0.22, 2.4, 0.22, PLANK_DARK)
+            box(px - ox, jy - 2.3, pz - oz, 0.22, 2.4, 0.22, PLANK_DARK)
+            p = p + 1
+        }
+        box_turned(ax + dx * 0.5, jy - 0.3, az + dz * 0.5, 0.18, 0.16, len, PLANK_DARK, turn)
+    }
+    // reeds round the shore and lily pads on the water
+    _r = vox.model(e, "Reeds") {
+        jitter(0.12)
+        k = 0
+        while k < 46 {
+            a = rnd() * 6.2832
+            r = land.POND_R - 2.5 + rnd() * 4.0
+            rx = cx + cos(a) * r
+            rz = cz + sin(a) * r
+            // not on the jetty
+            jx = rx - (ax + bx) * 0.5
+            jz = rz - (az + bz) * 0.5
+            if jx * jx + jz * jz > 64.0 {
+                stems = 5 + (rnd() * 6.0) as int
+                s = 0
+                while s < stems {
+                    sx = rx + (rnd() - 0.5) * 1.4
+                    sz = rz + (rnd() - 0.5) * 1.4
+                    gy = land.ground_at(sx, sz)
+                    base = gy
+                    if base < wy { base = wy - 0.2 }
+                    h = 0.6 + rnd() * 0.7
+                    box_rot(sx, base + h * 0.5, sz, 0.05, h, 0.05, REED, (rnd() - 0.5) * 0.3, 0.0, (rnd() - 0.5) * 0.3)
+                    if rnd() < 0.4 { box_rot(sx, base + h + 0.08, sz, 0.08, 0.22, 0.08, 0x6a4a2a, 0.0, 0.0, 0.0) }
+                    s = s + 1
+                }
+            }
+            k = k + 1
+        }
+        p = 0
+        while p < 36 {
+            a = rnd() * 6.2832
+            r = 6.0 + rnd() * 14.0
+            lx = cx + cos(a) * r
+            lz = cz + sin(a) * r
+            pr = 0.35 + rnd() * 0.35
+            cyl(lx, wy + 0.005, lz, pr, 0.04, PAD)
+            if rnd() < 0.25 { box(lx + pr * 0.3, wy + 0.04, lz, 0.14, 0.08, 0.14, 0xf0e8e0) }
+            p = p + 1
+        }
+    }
+}
+
+// ── A frame ────────────────────────────────────────────────────────────
+
+// The sails turn into the wind (wx, wz), faster in a gust (`gust`, 0..1);
+// the pond's water moves.
+update(sc: *Scenery, delta: float, wx: float, wz: float, gust: float) {
+    // the head faces where the wind comes from
+    want = atan2(0.0 - wx, 0.0 - wz)
+    d = want - sc.yaw
+    while d > 3.14159 { d = d - 6.28318 }
+    while d < 0.0 - 3.14159 { d = d + 6.28318 }
+    step = delta * 0.8
+    if step > 1.0 { step = 1.0 }
+    sc.yaw = sc.yaw + d * step
+    sc.sail_angle = sc.sail_angle + delta * (0.55 + gust * 2.2)
+    sc.fan_angle = sc.fan_angle + delta * (1.4 + gust * 6.5)
+    facing = core.quat_rotate(sc.yaw, core.vec3(0.0, 1.0, 0.0))
+    vox.place(sc.head as *VoxModel, sc.hub, facing)
+    roll = core.quat_rotate(sc.sail_angle, core.vec3(0.0, 0.0, 1.0))
+    front = core.vec3(sin(sc.yaw) * 2.7, 0.45, cos(sc.yaw) * 2.7)
+    vox.place(sc.sails as *VoxModel, core.v3_add(sc.hub, front), core.quat_mul(facing, roll))
+    fan_roll = core.quat_rotate(sc.fan_angle, core.vec3(0.0, 0.0, 1.0))
+    vox.place(sc.fan as *VoxModel, sc.pump_hub, core.quat_mul(facing, fan_roll))
+    vox.place(sc.rod as *VoxModel, core.v3_add(sc.pump_hub, core.vec3(0.0, sin(sc.fan_angle) * 0.34, 0.0)), facing)
+    if sc.sea != null { water.simulation_update(sc.sea as *Simulation, delta) }
+}

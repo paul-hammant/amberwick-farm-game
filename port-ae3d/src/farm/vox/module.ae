@@ -45,12 +45,14 @@ struct VoxBoxes {
     parts: ptr          // list of *VoxPart
     solids: ptr         // list of *VoxPart: boxes the world collides with
     jitter: float
+    keep: bool          // the parts kept, to be moved as one (keep())
 }
 
 struct VoxModel {
     cubes: ptr          // *Model, or null
     cyls: ptr           // *Model, or null
     count: int
+    parts: ptr          // the parts, kept for moving (null unless kept)
 }
 
 var g_seed = 20261209
@@ -73,6 +75,7 @@ vox_new() -> ptr {
     v.parts = list.new()
     v.solids = list.new()
     v.jitter = 0.10
+    v.keep = false
     return v as ptr
 }
 
@@ -121,6 +124,13 @@ turn_xyz(rx: float, ry: float, rz: float) -> Quat {
 }
 
 // ── In the block ───────────────────────────────────────────────────────
+
+// The parts kept, laid about a pivot at the origin: the model is then
+// moved and turned as one by vox.place (a windmill's sails, a fan).
+keep(_ctx: ptr) {
+    v = _ctx as *VoxBoxes
+    v.keep = true
+}
 
 // The colour spread of the boxes after it, a share either way (0.10 by default).
 jitter(_ctx: ptr, share: float) {
@@ -235,6 +245,7 @@ builder model(e: *Engine, name: string) with vox_new -> *VoxModel {
     out.cubes = null
     out.cyls = null
     out.count = 0
+    out.parts = null
     if _builder == null { return out }
     v = _builder as *VoxBoxes
     out.count = list.size(v.parts)
@@ -253,6 +264,36 @@ builder model(e: *Engine, name: string) with vox_new -> *VoxModel {
             k = k + 1
         }
     }
+    if v.keep {
+        out.parts = v.parts
+        v.parts = list.new()
+    } else {
+        out.parts = null
+    }
     vox_free(_builder)
     return out
+}
+
+// A kept model's parts placed about `at`, turned by `q`: each instance its
+// own transform, composed. Instances carry their whole transform (the
+// model's own is not applied to them), so a moving part is placed afresh.
+place(m: *VoxModel, at: Vec3, q: Quat) {
+    if m.parts == null { return }
+    ci = 0
+    yi = 0
+    k = 0
+    while k < list.size(m.parts) {
+        p = list.get_raw(m.parts, k) as *VoxPart
+        local = core.vec3(p.x, p.y, p.z)
+        pos = core.v3_add(at, core.quat_apply(q, local))
+        turn = core.quat_mul(q, p.q)
+        if p.kind == KIND_CUBE {
+            core.model_set_instance_transform(m.cubes as *Model, ci, pos, core.vec3(p.sx, p.sy, p.sz), turn)
+            ci = ci + 1
+        } else {
+            core.model_set_instance_transform(m.cyls as *Model, yi, pos, core.vec3(p.sx, p.sy, p.sz), turn)
+            yi = yi + 1
+        }
+        k = k + 1
+    }
 }

@@ -38,6 +38,8 @@ import farm.sound
 import farm.gamehud
 import farm.screens
 import farm.fieldsigns
+import farm.nature
+import farm.scenery
 
 struct Farm {
     palette: ptr        // *Palette
@@ -63,6 +65,7 @@ struct Farm {
     field_clock: float
     field_share: float
     field_at: int       // the field stood in, or -1
+    scene: ptr          // *Scenery: the mills, the village, the pond
     hour: float
     time: float
     demo: int
@@ -122,6 +125,8 @@ start(state: ptr, go: *GameObject) {
     f.land = land.land(e) as ptr
     if !debug.skipped("yard") { f.yard = yard.yard(e) as ptr }
     if !debug.skipped("lanes") { lanes.lanes(e) }
+    if !debug.skipped("trees") { _n = nature.nature(e) }
+    if !debug.skipped("scenery") { f.scene = scenery.scenery(e) as ptr }
     f.ledger = rules.ledger() as ptr
     l = f.ledger as *Ledger
     if debug.all_unlocked() { rules.unlock_all(l) }
@@ -329,7 +334,9 @@ update(state: ptr, go: *GameObject, delta: float) {
     menu_open = screens.is_open(e)
     if l.grow_days > 0.0 { l.grow_days = l.grow_days - delta / 1020.0 }
     harvest.grow(h, f.fields, delta, false, rules.grow_mul(l), rules.golden_odds(l))
-    sound.wind(s, 0.35 + 0.25 * core.sin_of(f.time * 0.13))
+    gust = 0.35 + 0.25 * core.sin_of(f.time * 0.13)
+    sound.wind(s, gust)
+    if f.scene != null { scenery.update(f.scene as *Scenery, delta, 0.6, 0.0 - 0.8, gust) }
 
     prompt_key = ""
     prompt_label = ""
@@ -479,7 +486,7 @@ main() {
     engine.engine_set_time_of_day(e, f.hour)
     engine.engine_set_fog(e, core.fog_distance(170.0, 1900.0, core.vec3(0.93, 0.85, 0.70), 1.0))
     engine.engine_set_fog_height(e, 0.0, 0.015, 0.45)
-    engine.engine_set_wind(e, 0.8, 0.6, 4.0, 0.6)
+    engine.engine_set_wind(e, 0.6, 0.0 - 0.8, 4.0, 0.6)
     engine.engine_set_clouds(e, 0.35, 1.0)
     engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.35)
     engine.engine_set_exposure(e, core.env_float("AMBERWICK_EXPOSURE", 0.6))
