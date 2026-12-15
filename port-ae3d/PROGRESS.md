@@ -423,8 +423,12 @@ missing.
     with volume, music, sensitivity, quality and frame rate; money, sack bar,
     field and %, next-goal chip, skill points, machine bar, time; round
     minimap; photo mode; tutorial hints; saves every 30 s and on quitting,
-    Continue). Partial: no loading screen (the world builds before the first
-    frame). Quality Low, since: the engine's own LOW preset (no bloom,
+    Continue); a loading screen, since: the farm is built a part a frame (the
+    land and yard, the lanes and trees, the scenery, the grass and dressing,
+    each field, the farmer and the day, the machines and animals) behind the
+    original's screen (a dusk sky, the wheat sheaf, the title, a bar that
+    follows the real build and its percent, the original's flavour lines,
+    farm.loading). Quality Low, since: the engine's own LOW preset (no bloom,
     occlusion, fog volumes or MSAA, a 0.75 render), shadows 80 m out, the
     crops' cheaper shapes at 0.65 of the distance (the original's 18/42 m
     against 28/70), and no short grass, cloud shadows, chimney smoke, motes or
@@ -478,6 +482,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_motes (8) | farm.motes, alone | when the motes show (daylight, rain, Low) and how bright |
 | test_quality (6) | farm.harvest, farm.dressing, farm.motes, headless | Low's half of the bits, no chimney smoke, no motes |
 | test_sounds (16) | farm.sound over ae3d.synth, rendered offline; farm.life's call gaps | loudness with distance; each new voice sounds, ends when it should, fainter far off; the reel stops with the combine; the village's fireworks fainter; the calls' least gaps |
+| test_loading (5) | farm.loading, alone | the flavour line by how far the build has got |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound

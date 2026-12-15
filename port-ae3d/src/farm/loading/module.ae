@@ -1,0 +1,124 @@
+// farm.loading: the screen while the farm is built (ae3d.hudvg), after the
+// original's: a dusk sky, never a black frame; the wheat sheaf (nine stalks
+// fanned out of a twine tie, grain heads along their tops); the title; a bar
+// with the share built and its percent; and a line of flavour for what is
+// being made. The share is real: main.ae builds the farm a part a frame and
+// says how far it has got.
+
+import std.string
+import ae3d.core
+import ae3d.engine
+import ae3d.hud
+import ae3d.hudvg
+import ae3d.platform
+import ae3d.engine (Engine)
+
+exports (Loading, loading, draw, flavour, FLAVOURS)
+
+extern sin(x: float) -> float
+
+const FLAVOURS = 6
+
+struct Loading {
+    clock: float
+}
+
+loading() -> *Loading { return heap.new(Loading) }
+
+// The original's lines, by how far the farm has got (0..1).
+flavour(share: float) -> string {
+    k = (share * (FLAVOURS as float)) as int
+    match k {
+        0 -> { return "growing the wheat..." }
+        1 -> { return "waking the roosters..." }
+        2 -> { return "filling the trailer..." }
+        3 -> { return "sharpening the scythe..." }
+        4 -> { return "teaching the dog to follow..." }
+        _ -> { return "waiting for the light to turn gold..." }
+    }
+}
+
+// The screen, over everything, with `share` (0..1) of the farm built.
+draw(ld: *Loading, e: *Engine, share: float, delta: float) {
+    ld.clock = ld.clock + delta
+    ui = engine.engine_hud(e)
+    k = hud.scale(ui)
+    win = engine.engine_window(e)
+    sw = (platform.window_fb_width(win) as float) / k
+    sh = (platform.window_fb_height(win) as float) / k
+    q = share
+    if q < 0.0 { q = 0.0 }
+    if q > 1.0 { q = 1.0 }
+    pct = ((q * 100.0) as int)
+    cx = sw * 0.5
+    top = sh * 0.5 - 150.0
+    words = flavour(q)
+    hudvg.draw(ui) {
+        group() {
+            scale(k, k)
+            // the dusk: deep blue over a warm band low down
+            panel(0.0, 0.0, sw, sh) {
+                fill(hud.rgba(0.11, 0.13, 0.24, 1.0))
+                gradient(hud.rgba(0.52, 0.33, 0.24, 1.0), 0.5)
+            }
+            // the sheaf, 160 points square, as the original draws it
+            group() {
+                translate(cx - 80.0, top)
+                scale(1.6, 1.6)
+                i = 0 - 4
+                while i <= 4 {
+                    a = (i as float) * 0.17
+                    x = 50.0 + (i as float) * 1.5
+                    tx = 50.0 + sin(a) * 44.0
+                    ai = i
+                    if ai < 0 { ai = 0 - ai }
+                    ty = 10.0 + (ai as float) * 4.5
+                    stalk = hud.rgba(0.91, 0.76, 0.35, 1.0)
+                    head = hud.rgba(0.96, 0.86, 0.58, 1.0)
+                    if i % 2 != 0 {
+                        stalk = hud.rgba(0.83, 0.65, 0.24, 1.0)
+                        head = hud.rgba(0.98, 0.93, 0.79, 1.0)
+                    }
+                    cqx = x + (tx - x) * 0.25
+                    path("M ${x} 94 Q ${cqx} 60 ${tx} ${ty}") {
+                        stroke(2.4, stalk)
+                        round_caps()
+                    }
+                    g = 0
+                    while g < 4 {
+                        t = 0.74 + (g as float) * 0.085
+                        circle(x + (tx - x) * t, 94.0 + (ty - 94.0) * t, 2.2) { fill(head) }
+                        g = g + 1
+                    }
+                    i = i + 1
+                }
+                path("M 37 76 Q 50 82 63 76") {
+                    stroke(5.5, hud.rgba(0.54, 0.35, 0.16, 1.0))
+                    round_caps()
+                }
+                circle(50.0, 79.0, 3.4) { fill(hud.rgba(0.42, 0.26, 0.12, 1.0)) }
+            }
+            text(cx, top + 178.0, 44.0, "Amberwick Farm") {
+                centre()
+                colour(hud.rgba(0.96, 0.93, 0.85, 1.0))
+            }
+            // the bar and how far
+            panel(cx - 160.0, top + 248.0, 320.0, 8.0) {
+                radius(4.0)
+                fill(hud.rgba(1.0, 1.0, 1.0, 0.16))
+            }
+            panel(cx - 160.0, top + 248.0, 320.0 * q, 8.0) {
+                radius(4.0)
+                fill(hud.rgba(0.91, 0.76, 0.35, 1.0))
+            }
+            text(cx, top + 266.0, 14.0, "${pct}%") {
+                centre()
+                colour(hud.rgba(0.96, 0.86, 0.58, 0.9))
+            }
+            text(cx, top + 292.0, 16.0, words) {
+                centre()
+                colour(hud.rgba(0.85, 0.80, 0.72, 0.65 + 0.25 * sin(ld.clock * 2.4)))
+            }
+        }
+    }
+}

@@ -40,6 +40,8 @@ import farm.controls
 import farm.uses
 import farm.meadow
 import farm.motes
+import farm.loading
+import farm.loading (Loading)
 import farm.dressing
 import farm.dressing (Dressing)
 import farm.meadow (Meadow)
@@ -99,6 +101,9 @@ struct Farm {
     scene: ptr          // *Scenery: the mills, the village, the pond
     meadow: ptr         // *Meadow: the short grass near the farmer, or null
     motes: ptr          // *Motes: the dust and pollen in the air round him
+    loading: ptr        // *Loading: the screen while the farm is built
+    load_stage: int     // the next part to build (load_step)
+    loaded: bool        // all built: the game runs
     dressing: ptr       // *Dressing: the gates, laundry, smoke and vane, or null
     tractor: ptr        // *Machine, once bought
     combine: ptr
@@ -188,105 +193,133 @@ start(state: ptr, go: *GameObject) {
     e = engine.of(go)
     f = g_farm as *Farm
     f.engine = e as ptr
-    f.land = land.land(e) as ptr
-    if !debug.skipped("yard") { f.yard = yard.yard(e) as ptr }
-    if !debug.skipped("lanes") { lanes.lanes(e) }
-    if !debug.skipped("trees") { _n = nature.nature(e) }
-    if !debug.skipped("scenery") { f.scene = scenery.scenery(e) as ptr }
-    if !debug.skipped("meadow") && !debug.skipped("lanes") { f.meadow = meadow.meadow(e) as ptr }
-    f.motes = motes.motes(e) as ptr
-    if !debug.skipped("yard") { f.dressing = dressing.dressing(e) as ptr }
-    f.ledger = rules.ledger() as ptr
-    l = f.ledger as *Ledger
-    if debug.all_unlocked() { rules.unlock_all(l) }
-    // AMBERWICK_MONEY=n: a new farm with n dollars in the purse
-    if core.env_int("AMBERWICK_MONEY", 0) > 0 { l.money = core.env_int("AMBERWICK_MONEY", 0) as float }
-    if f.demo == 2 {
-        _g = rules.add_grain(l, 188, false)
-        _o = rules.add_grain(l, 2, true)
-    }
-    if f.demo == 6 { l.money = 1500.0 }
     f.fields = list.new()
-    if !debug.skipped("crops") {
-        i = 0
-        while i < rules.field_count() {
-            if i == 0 || !debug.skipped("fields") {
-                fld = crops.field(e, i, rules.golden_odds(l))
-                list.add_raw(f.fields, fld as ptr)
-                if i == 0 { f.home = fld as ptr }
-            }
-            i = i + 1
+    f.loading = loading.loading() as ptr
+    f.load_stage = 0
+}
+
+// How many frames the farm takes to build: the land and the yard, the lanes
+// and trees, the scenery, the grass and the yard's dressing, a field a frame,
+// the day and the farmer, then the machines and the animals.
+load_stages() -> int { return 6 + fields_built() }
+
+fields_built() -> int {
+    if debug.skipped("crops") { return 0 }
+    return rules.field_count()
+}
+
+// The next part of the farm built (one a frame, behind the loading screen,
+// farm.loading); true once it is all there.
+load_step(f: *Farm, e: *Engine) -> bool {
+    st = f.load_stage
+    f.load_stage = st + 1
+    nf = fields_built()
+    if st == 0 {
+        f.land = land.land(e) as ptr
+        if !debug.skipped("yard") { f.yard = yard.yard(e) as ptr }
+    } else if st == 1 {
+        if !debug.skipped("lanes") { lanes.lanes(e) }
+        if !debug.skipped("trees") { _n = nature.nature(e) }
+    } else if st == 2 {
+        if !debug.skipped("scenery") { f.scene = scenery.scenery(e) as ptr }
+    } else if st == 3 {
+        if !debug.skipped("meadow") && !debug.skipped("lanes") { f.meadow = meadow.meadow(e) as ptr }
+        f.motes = motes.motes(e) as ptr
+        if !debug.skipped("yard") { f.dressing = dressing.dressing(e) as ptr }
+        f.ledger = rules.ledger() as ptr
+        l = f.ledger as *Ledger
+        if debug.all_unlocked() { rules.unlock_all(l) }
+        // AMBERWICK_MONEY=n: a new farm with n dollars in the purse
+        if core.env_int("AMBERWICK_MONEY", 0) > 0 { l.money = core.env_int("AMBERWICK_MONEY", 0) as float }
+        if f.demo == 2 {
+            _g = rules.add_grain(l, 188, false)
+            _o = rules.add_grain(l, 2, true)
         }
-    }
-    f.field_at = 0 - 1
+        if f.demo == 6 { l.money = 1500.0 }
+    } else if st < 4 + nf {
+        l = f.ledger as *Ledger
+        i = st - 4
+        if i == 0 || !debug.skipped("fields") {
+            fld = crops.field(e, i, rules.golden_odds(l))
+            list.add_raw(f.fields, fld as ptr)
+            if i == 0 { f.home = fld as ptr }
+        }
+    } else if st == 4 + nf {
+        l = f.ledger as *Ledger
+        f.field_at = 0 - 1
 
-    f.day = daytime.daytime(e, f.hour, os.getenv("AMBERWICK_HOUR") != null) as ptr
-    daytime.start_weather(f.day as *Daytime, debug.weather())
-    f.earned_at_dawn = l.earned
-    p = day_palette()
-    skypalette.palette_apply(p, e, f.hour)
-    f.palette = p as ptr
+        f.day = daytime.daytime(e, f.hour, os.getenv("AMBERWICK_HOUR") != null) as ptr
+        daytime.start_weather(f.day as *Daytime, debug.weather())
+        f.earned_at_dawn = l.earned
+        p = day_palette()
+        skypalette.palette_apply(p, e, f.hour)
+        f.palette = p as ptr
 
-    cam = engine.engine_camera(e)
-    core.camera_set_fov(cam, 70.0)
-    core.camera_set_far(cam, 3000.0)
-    at = debug.env_vec3("AMBERWICK_POS", core.vec3(0.0, 1.7, 18.0))
-    look = debug.env_vec3("AMBERWICK_LOOK", core.vec3(14.0, 2.0, 0.0 - 11.0))
-    flying = core.env_int("AMBERWICK_FLY", 0) != 0 || at.y > land.ground_at(at.x, at.z) + 4.0
-    if flying {
-        engine.engine_set_camera_input(e, true)
-        core.camera_set_position(cam, at)
-        core.camera_look_at(cam, look)
+        cam = engine.engine_camera(e)
+        core.camera_set_fov(cam, 70.0)
+        core.camera_set_far(cam, 3000.0)
+        at = debug.env_vec3("AMBERWICK_POS", core.vec3(0.0, 1.7, 18.0))
+        look = debug.env_vec3("AMBERWICK_LOOK", core.vec3(14.0, 2.0, 0.0 - 11.0))
+        flying = core.env_int("AMBERWICK_FLY", 0) != 0 || at.y > land.ground_at(at.x, at.z) + 4.0
+        if flying {
+            engine.engine_set_camera_input(e, true)
+            core.camera_set_position(cam, at)
+            core.camera_look_at(cam, look)
+        } else {
+            f.player = player.player(e, at, look) as ptr
+            f.scythe = scythe.scythe(e) as ptr
+            if core.env_int("AMBERWICK_NO_SCYTHE", 0) != 0 { viewmodel.viewmodel_set_visible((f.scythe as *Scythe).vm as *ViewModel, false) }
+        }
+        f.harvest = harvest.harvest(e) as ptr
+        f.sounds = sound.sounds(e) as ptr
+        f.hud = gamehud.game_hud() as ptr
+
+        // the places to use with E: the trailer, the stall, the bed, the jetty's
+        // end and the bell (farm.uses)
+        us = uses.uses(e)
+        f.uses = us as ptr
+        u = us.u as *Usables
+        f.usables = u as ptr
+        f.sell = us.sell
+        f.shop = us.shop
+        f.bed = us.bed
+        f.fish_use = us.fish
+        f.bell_use = us.bell
+        f.fishing = fishing.fishing(e) as ptr
+        f.avatar = avatar.avatar(e) as ptr
+        f.third = core.env_int("AMBERWICK_THIRD", 0) != 0
+        f.finale = finale.finale(e) as ptr
+        f.signs = fieldsigns.field_signs(e, u, l) as ptr
     } else {
-        f.player = player.player(e, at, look) as ptr
-        f.scythe = scythe.scythe(e) as ptr
-        if core.env_int("AMBERWICK_NO_SCYTHE", 0) != 0 { viewmodel.viewmodel_set_visible((f.scythe as *Scythe).vm as *ViewModel, false) }
-    }
-    f.harvest = harvest.harvest(e) as ptr
-    f.sounds = sound.sounds(e) as ptr
-    f.hud = gamehud.game_hud() as ptr
+        l = f.ledger as *Ledger
+        u = f.usables as *Usables
+        if rules.owns(l, "tractor") { add_machine(f, e, machines.TRACTOR) }
+        if rules.owns(l, "combine") { add_machine(f, e, machines.COMBINE) }
+        f.screens = screens.screens(e, l) as ptr
+        if !debug.skipped("life") {
+            farmer = null as ptr
+            if f.player != null { farmer = (f.player as *Player).push } else { farmer = core.pusher(0.0, 0.0 - 100.0, 0.0) { pusher_reach(1.0) } as ptr }
+            f.life = life.life(e, u, farmer as *Pusher) as ptr
+            if f.tractor != null { life.watch_machine(f.life as *Life, (f.tractor as *Machine).push as *Pusher) }
+            if f.combine != null { life.watch_machine(f.life as *Life, (f.combine as *Machine).push as *Pusher) }
+        }
 
-    // the places to use with E: the trailer, the stall, the bed, the jetty's
-    // end and the bell (farm.uses)
-    us = uses.uses(e)
-    f.uses = us as ptr
-    u = us.u as *Usables
-    f.usables = u as ptr
-    f.sell = us.sell
-    f.shop = us.shop
-    f.bed = us.bed
-    f.fish_use = us.fish
-    f.bell_use = us.bell
-    f.fishing = fishing.fishing(e) as ptr
-    f.avatar = avatar.avatar(e) as ptr
-    f.third = core.env_int("AMBERWICK_THIRD", 0) != 0
-    f.finale = finale.finale(e) as ptr
-    f.signs = fieldsigns.field_signs(e, u, l) as ptr
-    if rules.owns(l, "tractor") { add_machine(f, e, machines.TRACTOR) }
-    if rules.owns(l, "combine") { add_machine(f, e, machines.COMBINE) }
-    f.screens = screens.screens(e, l) as ptr
-    if !debug.skipped("life") {
-        farmer = null as ptr
-        if f.player != null { farmer = (f.player as *Player).push } else { farmer = core.pusher(0.0, 0.0 - 100.0, 0.0) { pusher_reach(1.0) } as ptr }
-        f.life = life.life(e, u, farmer as *Pusher) as ptr
-        if f.tractor != null { life.watch_machine(f.life as *Life, (f.tractor as *Machine).push as *Pusher) }
-        if f.combine != null { life.watch_machine(f.life as *Life, (f.combine as *Machine).push as *Pusher) }
-    }
+        keys = engine.engine_input(e)
+        controls.bind_game(keys)
 
-    keys = engine.engine_input(e)
-    controls.bind_game(keys)
-
-    f.music = core.env_int("AMBERWICK_MUSIC", 1) != 0
-    f.scripted = core.env_int("AE3D_FRAMES", 0) > 0
-    f.base = persist.baseline(engine.engine_scene(e)) as ptr
-    if core.env_int("AMBERWICK_CONTINUE", 0) != 0 { load_game(f, e) }
-    // the title over the farm, on a run with a keyboard
-    if !f.scripted && core.env_int("AMBERWICK_TITLE", 1) != 0 {
-        screens.open_title(f.screens as *Screens, e, persist.slot_info(SAVE_PATH) != null)
+        f.music = core.env_int("AMBERWICK_MUSIC", 1) != 0
+        f.scripted = core.env_int("AE3D_FRAMES", 0) > 0
+        f.base = persist.baseline(engine.engine_scene(e)) as ptr
+        if core.env_int("AMBERWICK_CONTINUE", 0) != 0 { load_game(f, e) }
+        // the title over the farm, on a run with a keyboard
+        if !f.scripted && core.env_int("AMBERWICK_TITLE", 1) != 0 {
+            screens.open_title(f.screens as *Screens, e, persist.slot_info(SAVE_PATH) != null)
+        }
+        settings(f, e)
+        if f.demo == 10 { screens.open_title(f.screens as *Screens, e, true) }
+        if f.demo == 11 { screens.open_pause(f.screens as *Screens, e) }
     }
-    settings(f, e)
-    if f.demo == 10 { screens.open_title(f.screens as *Screens, e, true) }
-    if f.demo == 11 { screens.open_pause(f.screens as *Screens, e) }
+    return f.load_stage >= load_stages()
 }
 
 const SAVE_PATH = "amberwick.save"
@@ -1040,6 +1073,12 @@ sell(f: *Farm) {
 update(state: ptr, go: *GameObject, delta: float) {
     e = engine.of(go)
     f = g_farm as *Farm
+    // a part of the farm a frame, behind the loading screen, until it is all there
+    if !f.loaded {
+        f.loaded = load_step(f, e)
+        loading.draw(f.loading as *Loading, e, (f.load_stage as float) / (load_stages() as float), delta)
+        return
+    }
     if f.palette == null { return }
     f.time = f.time + delta
     ribbons.ribbons_advance(delta)
@@ -1415,7 +1454,7 @@ main() {
     game = engine.object(e, "Farm", null)
     engine.script(game, "farm", null, start, update)
     engine.engine_run(e)
-    if !f.scripted { _saved = save_game(f, e) }
+    if !f.scripted && f.loaded { _saved = save_game(f, e) }
     if f.palette != null { skypalette.palette_free(f.palette as *Palette) }
     engine.engine_free(e)
 }

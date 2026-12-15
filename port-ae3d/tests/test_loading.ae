@@ -1,0 +1,22 @@
+// The loading screen's line of flavour (farm.loading): the original's six,
+// in order, as the farm is built.
+
+import std.spec
+import farm.loading
+
+lines(fw: @keep ptr) {
+    spec.describe(fw, "the line under the bar") {
+        spec.it("starts with the wheat") callback { spec.assert_str_eq(loading.flavour(0.0), "growing the wheat...") }
+        spec.it("the roosters a sixth of the way") callback { spec.assert_str_eq(loading.flavour(0.2), "waking the roosters...") }
+        spec.it("the scythe at half") callback { spec.assert_str_eq(loading.flavour(0.5), "sharpening the scythe...") }
+        spec.it("the light at the end") callback { spec.assert_str_eq(loading.flavour(0.99), "waiting for the light to turn gold...") }
+        spec.it("and when it is all built") callback { spec.assert_str_eq(loading.flavour(1.0), "waiting for the light to turn gold...") }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the loading screen (farm.loading)")
+    lines(fw)
+    return spec.run_summary(fw)
+}
