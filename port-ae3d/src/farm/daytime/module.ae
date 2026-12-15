@@ -1,0 +1,405 @@
+// farm.daytime: the farm's day and its weather, after the original's
+// src/world/suntime.js, light.js and weather.js.
+//
+// - The clock: a day of fifteen minutes from six in the morning to eight at
+//   night, and a night of two (data.js CLOCK), the sky's look by the hour
+//   from the palette (ae3d.skypalette). T jumps to the next of morning,
+//   noon, golden hour, sunset and night. AMBERWICK_HOUR holds the hour.
+// - At night the farmhouse's windows glow, the yard lamp and the coop's
+//   come on (point lights), the farmer carries a lantern on his belt (a
+//   point light at his hip, in the cab when he drives), fireflies drift over
+//   the fields and now and then a shooting star crosses the sky.
+// - Sleeping (E at the bed) fades to black, grows every field back, and
+//   wakes to the next morning with a report of what yesterday made.
+// - Showers come every few minutes (ae3d.weather): the sky greys, the wind
+//   picks up, rain falls round the eye; one in three is a storm with
+//   lightning and thunder. Crops grow 2.5 times as fast in it. A shower
+//   that ends in daylight leaves a rainbow opposite the sun for a minute
+//   or two.
+
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.loader
+import ae3d.weather
+import ae3d.weather (Weather)
+import ae3d.creatures
+import ae3d.creatures (Flock)
+import farm.vox
+import farm.vox (VoxModel)
+import farm.land
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern sqrt(x: float) -> float
+extern atan2(y: float, x: float) -> float
+
+const DAY_SECONDS = 900.0      // six in the morning to eight at night
+const NIGHT_SECONDS = 120.0    // eight at night to six in the morning
+const DAWN = 6.0
+const DUSK = 20.0
+
+var g_seed = 2024
+
+rnd() -> float {
+    g_seed = (g_seed * 1103515245 + 12345) & 2147483647
+    return (g_seed as float) / 2147483648.0
+}
+
+height_at(context: ptr, x: float, z: float) -> float { return land.ground_at(x, z) }
+
+struct Daytime {
+    hour: float
+    held: bool                 // AMBERWICK_HOUR: the hour does not move
+    day_turned: bool           // this frame went past midnight
+    night: float               // 0 day .. 1 full night
+    yard_lamp: ptr             // *Light
+    coop_lamp: ptr
+    lantern: ptr
+    windows: ptr               // *VoxModel, the glowing panes
+    fireflies: ptr             // *Flock
+    firefly_model: ptr         // *Model
+    star: ptr                  // *Model: a shooting star's streak
+    star_t: float              // 0..1 across, more when none
+    star_clock: float
+    star_from: Vec3
+    star_to: Vec3
+    sky: ptr                   // *Weather
+    rain: float                // 0 dry .. 1 pouring
+    storm: bool
+    shower_clock: float        // seconds to the next change of weather
+    showering: bool
+    shower_ended: bool         // this frame a shower ended
+    rainbow: ptr               // list of *Model, its seven bands
+    rainbow_t: float           // seconds of rainbow left
+    fade: float                // 0 clear .. 1 black: sleeping
+    sleeping: float            // seconds into a sleep, or -1
+    woke: bool                 // this frame the farmer woke
+    thunder_wait: float
+    thunder: bool              // this frame thunder rolled
+}
+
+daytime(e: *Engine, hour: float, held: bool) -> *Daytime {
+    d = heap.new(Daytime)
+    d.hour = hour
+    d.held = held
+    d.sleeping = 0.0 - 1.0
+    d.yard_lamp = core.light_point(core.vec3(8.0, 3.0, 14.0), core.vec3(1.0, 0.78, 0.45), 0.0, 22.0) as ptr
+    engine.engine_add_light(e, d.yard_lamp as *Light)
+    d.coop_lamp = core.light_point(core.vec3(0.0 - 20.6, 2.5, 24.2), core.vec3(1.0, 0.76, 0.42), 0.0, 14.0) as ptr
+    engine.engine_add_light(e, d.coop_lamp as *Light)
+    d.lantern = core.light_point(core.vec3(0.0, 0.0 - 50.0, 0.0), core.vec3(1.0, 0.72, 0.40), 0.0, 9.0) as ptr
+    engine.engine_add_light(e, d.lantern as *Light)
+    // the farmhouse's panes, lit from inside after dark
+    y0 = land.ground_at(0.0 - 18.0, 0.0 - 12.0)
+    w = vox.model(e, "Lit windows") {
+        jitter(0.05)
+        box(0.0 - 21.1, y0 + 1.15, 0.0 - 7.44, 1.3, 1.05, 0.16, 0xffd890)
+        box(0.0 - 14.9, y0 + 1.15, 0.0 - 7.44, 1.3, 1.05, 0.16, 0xffd890)
+        box(0.0 - 24.06, y0 + 1.15, 0.0 - 10.6, 0.16, 1.05, 1.3, 0xffd890)
+        box(0.0 - 19.0, y0 + 1.15, 0.0 - 16.56, 1.3, 1.05, 0.16, 0xffd890)
+        box(8.0, 3.1, 14.0, 0.52, 0.52, 0.52, 0xfff0c0)
+        box(0.0 - 20.6, y0 + 2.6, 24.2, 0.44, 0.44, 0.44, 0xfff0c0)
+    }
+    if w.cubes != null {
+        core.model_set_emissive(w.cubes as *Model, 1.0, 0.62, 0.25, 1.4)
+        core.model_set_casts_shadow(w.cubes as *Model, false)
+        (w.cubes as *Model).visible = false
+    }
+    d.windows = w as ptr
+    // fireflies: little glowing specks drifting low over the home field
+    fm = loader.cube(0.05)
+    core.model_matte(fm, 0.9, 1.0, 0.4)
+    core.model_set_emissive(fm, 0.85, 1.0, 0.35, 6.0)
+    core.model_set_casts_shadow(fm, false)
+    engine.engine_add_model(e, fm)
+    d.fireflies = creatures.flock(fm, 90) {
+        seed(51)
+        around(50.0, 1.0, 30.0, 25.0)
+        speed(0.9, 0.2)
+        wander(1.6, 0.8, 0.6, 4.0)
+        separate(1.0, 0.6)
+        ground(height_at, null)
+        altitude(0.4, 2.2)
+        bounds(20.0, 0.0, 0.0 - 10.0, 100.0, 8.0, 70.0)
+    } as ptr
+    fm.visible = false
+    d.firefly_model = fm as ptr
+    // a shooting star: a thin bright streak
+    sm = loader.cube(1.0)
+    core.model_matte(sm, 1.0, 1.0, 1.0)
+    core.model_set_emissive(sm, 0.9, 0.95, 1.0, 12.0)
+    core.model_set_casts_shadow(sm, false)
+    core.model_set_position(sm, 0.0, 0.0 - 500.0, 0.0)
+    engine.engine_add_model(e, sm)
+    d.star = sm as ptr
+    d.star_t = 2.0
+    d.star_clock = 8.0
+    // the weather and the rainbow
+    d.sky = weather.weather_new(e) as ptr
+    d.shower_clock = 150.0 + rnd() * 120.0
+    d.rainbow = rainbow_model(e)
+    return d
+}
+
+// A rainbow: seven bands of an arc, each its own colour, glowing and added
+// to what is behind it.
+rainbow_model(e: *Engine) -> ptr {
+    bands = list.list_new()
+    k = 0
+    while k < 7 {
+        mesh = core.mesh_create()
+        r0 = 1.0 - (k as float) * 0.014
+        r1 = r0 - 0.014
+        s = 0
+        while s <= 40 {
+            a = 3.1416 * (s as float) / 40.0
+            n = core.vec3(0.0, 0.0, 1.0)
+            core.mesh_push_vertex(mesh, core.vec3(cos(a) * r0, sin(a) * r0, 0.0), 0.0, 0.0, n)
+            core.mesh_push_vertex(mesh, core.vec3(cos(a) * r1, sin(a) * r1, 0.0), 0.0, 1.0, n)
+            s = s + 1
+        }
+        s = 0
+        while s < 40 {
+            b = s * 2
+            core.mesh_push_triangle(mesh, b, b + 1, b + 3)
+            core.mesh_push_triangle(mesh, b, b + 3, b + 2)
+            s = s + 1
+        }
+        m = core.model_new()
+        core.model_set_mesh(m, mesh)
+        core.model_matte(m, 0.0, 0.0, 0.0)
+        core.model_set_double_sided(m, true)
+        core.model_set_casts_shadow(m, false)
+        core.model_set_blend(m, core.BLEND_ADD)
+        m.visible = false
+        engine.engine_add_model(e, m)
+        list.list_add_raw(bands, m as ptr)
+        k = k + 1
+    }
+    return bands
+}
+
+band_colour(k: int) -> Vec3 {
+    match k {
+        0 -> { return core.vec3(1.0, 0.15, 0.1) }
+        1 -> { return core.vec3(1.0, 0.5, 0.08) }
+        2 -> { return core.vec3(1.0, 0.92, 0.2) }
+        3 -> { return core.vec3(0.3, 0.9, 0.25) }
+        4 -> { return core.vec3(0.2, 0.55, 1.0) }
+        5 -> { return core.vec3(0.3, 0.25, 0.9) }
+        _ -> { return core.vec3(0.55, 0.25, 0.85) }
+    }
+}
+
+// Whether it is night (lamps lit, fireflies out).
+night(d: *Daytime) -> bool { return d.night > 0.5 }
+
+// "16:30".
+clock_text(d: *Daytime) -> string {
+    h = d.hour as int
+    m = ((d.hour - (h as float)) * 60.0) as int
+    pad = ""
+    if m < 10 { pad = "0" }
+    hp = ""
+    if h < 10 { hp = "0" }
+    return "${hp}${h}:${pad}${m}"
+}
+
+// T: on to the next of morning, noon, golden hour, sunset and night.
+next_look(d: *Daytime) {
+    h = d.hour
+    if h < 7.0 || h >= 23.0 {
+        d.hour = 8.0
+    } else if h < 12.0 {
+        d.hour = 12.0
+    } else if h < 16.5 {
+        d.hour = 16.5
+    } else if h < 19.2 {
+        d.hour = 19.2
+    } else {
+        d.hour = 23.0
+    }
+}
+
+// Asleep: the fade, then the morning.
+sleep(d: *Daytime) {
+    if d.sleeping < 0.0 { d.sleeping = 0.0 }
+}
+
+asleep(d: *Daytime) -> bool { return d.sleeping >= 0.0 }
+
+// The hour's light for how night it is: 0 by day, 1 deep in the night.
+night_of(hour: float) -> float {
+    if hour >= 21.0 || hour < 4.5 { return 1.0 }
+    if hour >= 19.3 { return (hour - 19.3) / 1.7 }
+    if hour < 6.2 { return 1.0 - (hour - 4.5) / 1.7 }
+    return 0.0
+}
+
+// A frame: the clock on, the lights by the hour, the fireflies, the stars,
+// the weather. `hip` where the lantern hangs.
+update(d: *Daytime, e: *Engine, delta: float, hip: Vec3, eye: Vec3) {
+    d.day_turned = false
+    d.woke = false
+    d.shower_ended = false
+    d.thunder = false
+    // sleeping: a fade out, the night skipped, a fade in
+    if d.sleeping >= 0.0 {
+        d.sleeping = d.sleeping + delta
+        if d.sleeping < 1.2 {
+            d.fade = d.sleeping / 1.2
+        } else if d.sleeping < 2.4 {
+            d.fade = 1.0
+            if !d.woke && d.hour > 6.5 {
+                // into the next morning
+                if d.hour > DAWN { d.day_turned = true }
+                d.hour = 6.5
+                d.woke = true
+            }
+        } else if d.sleeping < 3.6 {
+            d.fade = 1.0 - (d.sleeping - 2.4) / 1.2
+        } else {
+            d.fade = 0.0
+            d.sleeping = 0.0 - 1.0
+        }
+    } else if !d.held {
+        rate = (DUSK - DAWN) / DAY_SECONDS
+        if d.hour >= DUSK || d.hour < DAWN { rate = (24.0 - DUSK + DAWN) / NIGHT_SECONDS }
+        d.hour = d.hour + delta * rate
+        if d.hour >= 24.0 {
+            d.hour = d.hour - 24.0
+            d.day_turned = true
+        }
+    }
+    engine.engine_set_time_of_day(e, d.hour)
+    d.night = night_of(d.hour)
+    lit = d.night > 0.3
+    k = d.night
+    (d.yard_lamp as *Light).intensity = 6.0 * k
+    (d.coop_lamp as *Light).intensity = 3.5 * k
+    lan = d.lantern as *Light
+    lan.intensity = 2.6 * k
+    lan.position = hip
+    win = d.windows as *VoxModel
+    if win.cubes != null { (win.cubes as *Model).visible = lit }
+    (d.firefly_model as *Model).visible = d.night > 0.6 && d.rain < 0.2
+    shooting_star(d, delta, eye)
+    showers(d, delta, eye)
+}
+
+shooting_star(d: *Daytime, delta: float, eye: Vec3) {
+    sm = d.star as *Model
+    if d.star_t < 1.0 {
+        d.star_t = d.star_t + delta / 0.9
+        p = core.v3_lerp(d.star_from, d.star_to, d.star_t)
+        dir = core.v3_normalize(core.v3_sub(d.star_to, d.star_from))
+        yaw = atan2(dir.x, dir.z)
+        pitch = 0.0 - atan2(dir.y, sqrt(dir.x * dir.x + dir.z * dir.z))
+        core.model_set_position(sm, p.x, p.y, p.z)
+        core.model_set_rotation(sm, core.quat_from_euler(pitch, yaw, 0.0))
+        fade = sin(3.1416 * d.star_t)
+        core.model_set_scale(sm, 0.6, 0.6, 30.0 * fade + 0.1)
+        if d.star_t >= 1.0 { core.model_set_position(sm, 0.0, 0.0 - 500.0, 0.0) }
+        return
+    }
+    if d.night < 0.8 || d.rain > 0.1 { return }
+    d.star_clock = d.star_clock - delta
+    if d.star_clock <= 0.0 {
+        d.star_clock = 12.0 + rnd() * 25.0
+        a = rnd() * 6.2832
+        from = core.vec3(eye.x + cos(a) * 600.0, 420.0 + rnd() * 120.0, eye.z + sin(a) * 600.0)
+        b = a + 0.6 + rnd() * 0.6
+        to = core.vec3(eye.x + cos(b) * 650.0, 300.0 + rnd() * 80.0, eye.z + sin(b) * 650.0)
+        d.star_from = from
+        d.star_to = to
+        d.star_t = 0.0
+    }
+}
+
+// The showers: every few minutes rain (now and then a storm) for a minute
+// or two, eased in and out; a rainbow after one ends by day.
+showers(d: *Daytime, delta: float, eye: Vec3) {
+    w = d.sky as *Weather
+    d.shower_clock = d.shower_clock - delta
+    if d.shower_clock <= 0.0 {
+        if d.showering {
+            d.showering = false
+            d.shower_clock = 240.0 + rnd() * 180.0
+            if d.night < 0.3 {
+                d.rainbow_t = 100.0
+                d.shower_ended = true
+            }
+        } else {
+            d.showering = true
+            d.storm = rnd() < 0.34
+            d.shower_clock = 60.0 + rnd() * 60.0
+        }
+    }
+    want = 0.0
+    if d.showering { want = 0.75 }
+    if d.storm && d.showering { want = 1.0 }
+    step = delta * 0.08
+    if d.rain < want { d.rain = core.clampf(d.rain + step, 0.0, want) }
+    if d.rain > want { d.rain = core.clampf(d.rain - step, want, 1.0) }
+    kind = weather.RAIN
+    if d.storm && d.rain > 0.6 { kind = weather.STORM }
+    if d.rain < 0.02 {
+        if w.kind != weather.CLEAR { weather.weather_set(w, weather.CLEAR, 0.0) }
+    } else {
+        weather.weather_set(w, kind, d.rain)
+        weather.weather_set_wind(w, core.vec3(0.6, 0.0, 0.0 - 0.8), 6.0 + 8.0 * d.rain)
+    }
+    // thunder a moment after each flash
+    if weather.weather_flashing(w) && d.thunder_wait <= 0.0 { d.thunder_wait = 0.6 + rnd() * 1.4 }
+    if d.thunder_wait > 0.0 {
+        d.thunder_wait = d.thunder_wait - delta
+        if d.thunder_wait <= 0.0 { d.thunder = true }
+    }
+    // the rainbow: opposite the sun, round the eye, far off, in and out
+    show = d.rainbow_t > 0.0 && d.rain < 0.15
+    a = 0.0
+    if show {
+        d.rainbow_t = d.rainbow_t - delta
+        a = 1.0
+        if d.rainbow_t < 20.0 { a = d.rainbow_t / 20.0 }
+        if d.rainbow_t > 85.0 { a = (100.0 - d.rainbow_t) / 15.0 }
+    }
+    // opposite the sun: the sun is low in the west-south-west at golden
+    // hour, so the bow stands east-north-east of the eye, far off
+    away = core.v3_normalize(core.vec3(0.82, 0.0, 0.0 - 0.57))
+    centre = core.vec3(eye.x + away.x * 420.0, eye.y - 60.0, eye.z + away.z * 420.0)
+    k = 0
+    while k < 7 {
+        rb = list.list_get_raw(d.rainbow, k) as *Model
+        rb.visible = show
+        if show {
+            c = band_colour(k)
+            core.model_set_emissive(rb, c.x, c.y, c.z, 1.6 * a)
+            core.model_set_position(rb, centre.x, centre.y, centre.z)
+            core.model_set_rotation(rb, core.quat_from_euler(0.0, atan2(away.x, away.z), 0.0))
+            core.model_set_scale(rb, 300.0, 300.0, 300.0)
+        }
+        k = k + 1
+    }
+}
+
+raining(d: *Daytime) -> bool { return d.rain > 0.25 }
+
+// Rain at the start (AMBERWICK_WEATHER).
+start_weather(d: *Daytime, kind: string) {
+    if kind == "rain" {
+        d.showering = true
+        d.rain = 0.75
+        d.shower_clock = 99999.0
+    }
+    if kind == "storm" {
+        d.showering = true
+        d.storm = true
+        d.rain = 1.0
+        d.shower_clock = 99999.0
+    }
+    if kind == "rainbow" {
+        d.rainbow_t = 80.0
+    }
+}

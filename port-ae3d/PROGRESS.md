@@ -240,7 +240,32 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
   lens hid distant creatures (ENGINE_GAPS.md 5, with an open case).
 - Shots: shots/l-yard (hens, dog), l-cows, l-horses, l-pond (ducks), l-crows.
 
+## Phase 8: weather and time (done)
+
+- `farm.daytime`: the clock runs (six to eight in fifteen minutes, the night
+  in two, the original's CLOCK), a day counter past midnight, the sky's look
+  from the palette by the hour (it wraps through the night key to dawn).
+  T jumps to the next of morning, noon, golden hour, sunset and night.
+  `AMBERWICK_HOUR` holds the hour.
+- Night: the farmhouse's windows glow, the yard lamp and the coop's lamp
+  are lit (point lights), a lantern at the farmer's hip (and in the cab),
+  fireflies over the home field, a shooting star every 12-37 s across a
+  clear night sky.
+- Sleep: E at the farmhouse bed after six in the evening fades to black,
+  grows every field back, wakes at 06:30 the next day with a morning report
+  of what yesterday made (banners now carry their own heading).
+- Showers every four to seven minutes (`ae3d.weather`): rain eased in and
+  out, one in three a storm with lightning and a thunder roll after each
+  flash; the rain's hiss, muffled indoors. Crops and honey grow by the rain
+  (2.5 times, and slower). A shower ending by day leaves a seven-band
+  rainbow east-north-east, opposite the low sun, for a minute or two.
+- HUD: the day and the hour beside the level.
+- Debug: `AMBERWICK_WEATHER=rain`, `storm`, `rainbow`; `AMBERWICK_DEMO=9`
+  goes to bed (stand in front of it).
+- Shots: shots/w-night, w-fireflies, w-rain (a storm), w-rainbow, w-morning.
+
 ## Next
 
-Phase 8: weather and time (day and night, lamps and the lantern, fireflies,
-shooting stars, sleep and the morning report, rain, thunder, the rainbow).
+Phase 9: the rest (fishing, the miller's orders, the Big Harvest bell, the
+Harvest Crown and fireworks, the minimap, photo mode, title/pause/settings,
+the tutorial, saving and Continue).

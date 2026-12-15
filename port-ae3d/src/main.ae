@@ -15,6 +15,7 @@
 // journal, 6 buys the field whose sign is in front), _SKIP.
 
 import std.list
+import std.os
 import ae3d.core
 import ae3d.engine
 import ae3d.input
@@ -42,6 +43,7 @@ import farm.nature
 import farm.scenery
 import farm.machines
 import farm.life
+import farm.daytime
 import ae3d.car
 import ae3d.car (Car)
 import ae3d.vehicle
@@ -83,6 +85,9 @@ struct Farm {
     engine: ptr         // *Engine
     life: ptr           // *Life: the animals and the wildlife
     voice_clock: float  // seconds to the next cluck or moo heard
+    day: ptr            // *Daytime: the clock, the lamps, the weather
+    bed: ptr            // *Action: sleep
+    earned_at_dawn: float
     hour: float
     time: float
     demo: int
@@ -167,6 +172,9 @@ start(state: ptr, go: *GameObject) {
     }
     f.field_at = 0 - 1
 
+    f.day = daytime.daytime(e, f.hour, os.getenv("AMBERWICK_HOUR") != null) as ptr
+    daytime.start_weather(f.day as *Daytime, debug.weather())
+    f.earned_at_dawn = l.earned
     p = day_palette()
     skypalette.palette_apply(p, e, f.hour)
     f.palette = p as ptr
@@ -207,6 +215,15 @@ start(state: ptr, go: *GameObject) {
         action_reach(5.0)
         action_angle(1.2)
     } as ptr
+    // the bed in the farmhouse: sleep the night away
+    bed = engine.object(e, "Bed", null)
+    behaviour_place(bed, core.vec3(0.0 - 22.5, 0.0, 0.0 - 13.4))
+    f.bed = usable.action(u, bed, "E", "Sleep until morning") {
+        action_at(core.vec3(0.0, 0.7, 0.0))
+        action_reach(3.0)
+        action_angle(1.3)
+        action_hold(0.6)
+    } as ptr
     f.usables = u as ptr
     f.signs = fieldsigns.field_signs(e, u, l) as ptr
     if rules.owns(l, "tractor") { add_machine(f, e, machines.TRACTOR) }
@@ -225,6 +242,7 @@ start(state: ptr, go: *GameObject) {
     input.bind_key(keys, "skills", platform.KEY_TAB)
     input.bind_key(keys, "journal", platform.KEY_J)
     input.bind_key(keys, "camera", platform.KEY_V)
+    input.bind_key(keys, "look", platform.KEY_T)
     input.bind_axis(keys, "drive", platform.KEY_W, platform.KEY_S)
     input.bind_axis(keys, "steer", platform.KEY_D, platform.KEY_A)
     input.bind_key(keys, "brake", platform.KEY_SPACE)
@@ -445,6 +463,26 @@ bought(f: *Farm, row: int) {
     }
 }
 
+// Past midnight: a new day (the fertilizer wears off by the day, the cows
+// can be milked again).
+new_day(f: *Farm) {
+    l = f.ledger as *Ledger
+    l.day = l.day + 1
+    if l.grow_days > 0.0 {
+        l.grow_days = l.grow_days - 1.0
+        if l.grow_days < 0.0 { l.grow_days = 0.0 }
+    }
+}
+
+// Awake: the morning's report of what yesterday made.
+report(f: *Farm) {
+    l = f.ledger as *Ledger
+    made = l.earned - f.earned_at_dawn
+    f.earned_at_dawn = l.earned
+    gamehud.notice(f.hud as *GameHud, "MORNING REPORT", "Good morning! Day ${l.day}", "Yesterday the farm made $${rules.dollars(made)}. The fields have grown back.")
+    sound.chime(f.sounds as *Sounds, 1.2)
+}
+
 // The animals a frame on, and what they did said and heard.
 live(f: *Farm, e: *Engine, delta: float) {
     w = f.life as *Life
@@ -466,7 +504,7 @@ live(f: *Farm, e: *Engine, delta: float) {
     }
     wk = null as ptr
     if f.scene != null { wk = (f.scene as *Scenery).wakes }
-    life.update(w, delta, feet, moving, machine, f.fields, l, wk, rules.owns(l, "hives"), rules.owns(l, "scarecrow"), false)
+    life.update(w, delta, feet, moving, machine, f.fields, l, wk, rules.owns(l, "hives"), rules.owns(l, "scarecrow"), daytime.raining(f.day as *Daytime))
     g = f.hud as *GameHud
     if w.egg_found {
         sound.pop(s, 0.9)
@@ -588,6 +626,11 @@ update(state: ptr, go: *GameObject, delta: float) {
     if f.palette == null { return }
     f.time = f.time + delta
     ribbons.ribbons_advance(delta)
+    d = f.day as *Daytime
+    eye_now = engine.engine_camera(e).position
+    hip = core.v3_add(eye_now, core.vec3(0.3, 0.0 - 0.8, 0.0))
+    daytime.update(d, e, delta, hip, eye_now)
+    f.hour = d.hour
     skypalette.palette_apply(f.palette as *Palette, e, f.hour)
     l = f.ledger as *Ledger
     h = f.harvest as *Harvest
@@ -607,7 +650,24 @@ update(state: ptr, go: *GameObject, delta: float) {
     }
     menu_open = screens.is_open(e)
     if l.grow_days > 0.0 { l.grow_days = l.grow_days - delta / 1020.0 }
-    harvest.grow(h, f.fields, delta, false, rules.grow_mul(l), rules.golden_odds(l))
+    if input.pressed(keys, "look") { daytime.next_look(d) }
+    raining = daytime.raining(d)
+    harvest.grow(h, f.fields, delta, raining, rules.grow_mul(l), rules.golden_odds(l))
+    indoors = false
+    if f.player != null {
+        pf = player.feet(f.player as *Player)
+        indoors = pf.x < 0.0 - 12.0 && pf.x > 0.0 - 24.0 && pf.z > 0.0 - 16.5 && pf.z < 0.0 - 7.5
+    }
+    sound.rain(s, d.rain, indoors)
+    if d.thunder { sound.thunder(s) }
+    if d.day_turned { new_day(f) }
+    if d.woke {
+        harvest.grow_all(h, f.fields, rules.golden_odds(l))
+        report(f)
+    }
+    if d.shower_ended { gamehud.say(f.hud as *GameHud, "A rainbow!") }
+    gamehud.time(f.hud as *GameHud, "Day ${l.day}  ${daytime.clock_text(d)}")
+    gamehud.fade(f.hud as *GameHud, d.fade)
     gust = 0.35 + 0.25 * core.sin_of(f.time * 0.13)
     sound.wind(s, gust)
     if f.scene != null { scenery.update(f.scene as *Scenery, delta, 0.6, 0.0 - 0.8, gust) }
@@ -749,11 +809,20 @@ update(state: ptr, go: *GameObject, delta: float) {
             if f.demo == 6 { using = f.time > 1.0 && f.time < 2.0 }
             // AMBERWICK_DEMO=7/8: climb into what is in front and drive (7) or unload (8)
             if f.demo == 7 || f.demo == 8 { using = f.time > 0.5 && f.time < 0.7 }
+            // AMBERWICK_DEMO=9: to bed, in front of it, at once
+            if f.demo == 9 { using = f.time > 0.3 && f.time < 1.2 }
             if usable.hold(u, a, using, delta) {
                 if a == (f.sell as *usable.Action) { sell(f) }
                 if a == (f.shop as *usable.Action) { screens.open_shop(sc, e) }
                 if a == (f.tractor_use as *usable.Action) { board(f, e, f.tractor as *Machine) }
                 if f.life != null { use_life(f, a as ptr) }
+                if a == (f.bed as *usable.Action) {
+                    if f.hour >= 18.0 || f.hour < 5.0 {
+                        daytime.sleep(f.day as *Daytime)
+                    } else {
+                        gamehud.say(f.hud as *GameHud, "Too early for bed - sleep after six in the evening")
+                    }
+                }
                 if a == (f.combine_use as *usable.Action) { board(f, e, f.combine as *Machine) }
                 if sign >= 0 {
                     row = rules.shop_row("field:${rules.field_id(sign)}")

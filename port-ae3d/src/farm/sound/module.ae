@@ -24,6 +24,8 @@ struct Sounds {
     moo: ptr
     bark: ptr
     caw: ptr
+    rain: ptr
+    thunder: ptr
     pop_up: float          // the gather pops climb while gathering
 }
 
@@ -141,6 +143,23 @@ sounds(e: *Engine) -> *Sounds {
         adsr(0.01, 0.2, 0.3, 0.15)
         gain(0.08)
     } as ptr
+    // rain: a hiss of drops, its loudness with the shower
+    s.rain = synth.voice(m, "ambience") {
+        white(1.0)
+        highpass(900.0)
+        lowpass(6000.0)  tag("muffle")
+        lfo(0.3, 0.15)
+        gain(0.0)  tag("pour")
+        glide(1.0)
+    } as ptr
+    // thunder: a long low roll of brown noise
+    s.thunder = synth.voice(m, "ambience") {
+        brown(1.0)
+        lowpass(180.0, 1.2)  sweep(0.5, 3.0)
+        adsr(0.08, 1.2, 0.4, 2.5)
+        drive(1.6, 0.5)
+        gain(0.5)
+    } as ptr
     s.mixer = m as ptr
     s.player = synth.play(e, m) as ptr
     s.pop_up = 1.0
@@ -205,3 +224,11 @@ caw(s: *Sounds, pitch: float) {
     synth.set_pitch(s.caw as *SynthVoice, pitch)
     synth.trigger(s.caw as *SynthVoice, 0.2)
 }
+
+// The rain's hiss: `level` 0 dry .. 1 pouring; `indoors` muffles it.
+rain(s: *Sounds, level: float, indoors: bool) {
+    v = s.rain as *SynthVoice
+    synth.set(v, "pour", 0.22 * level)
+    if indoors { synth.set(v, "muffle", 700.0) } else { synth.set(v, "muffle", 6000.0) }
+}
+thunder(s: *Sounds) { synth.trigger(s.thunder as *SynthVoice, 2.0) }

@@ -34,9 +34,12 @@ struct GameHud {
     banner_title: string
     banner_words: string
     banner_t: float
+    banner_head: string        // "MILESTONE", "MORNING REPORT"
     machine_title: string      // the machine's load bar: "TRAILER", or "" for none
     machine_load: int
     machine_cap: int
+    time_text: string          // "Day 3  16:30"
+    fade: float                // 0 clear .. 1 black: sleep
 }
 
 game_hud() -> *GameHud {
@@ -54,9 +57,12 @@ game_hud() -> *GameHud {
     g.banner_title = ""
     g.banner_words = ""
     g.banner_t = 10.0
+    g.banner_head = "MILESTONE"
     g.machine_title = ""
     g.machine_load = 0
     g.machine_cap = 1
+    g.time_text = ""
+    g.fade = 0.0
     return g
 }
 
@@ -67,12 +73,25 @@ swing_count(g: *GameHud, n: int) {
     }
 }
 
+// A banner under its own heading.
+notice(g: *GameHud, head: string, title: string, words: string) {
+    banner(g, title, words)
+    g.banner_head = string.copy(head)
+}
+
 // A milestone's banner.
 banner(g: *GameHud, title: string, words: string) {
+    g.banner_head = "MILESTONE"
     g.banner_title = string.copy(title)
     g.banner_words = string.copy(words)
     g.banner_t = 0.0
 }
+
+time(g: *GameHud, text: string) {
+    if text != g.time_text { g.time_text = string.copy(text) }
+}
+
+fade(g: *GameHud, alpha: float) { g.fade = alpha }
 
 // While driving: the trailer's or the tank's load.
 machine(g: *GameHud, title: string, load: int, cap: int) {
@@ -271,6 +290,15 @@ draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: stri
                     text(95.0, 13.0, 13.0, points_words) { centre() colour(hud.rgba(0.18, 0.11, 0.03, 1.0)) }
                 }
             }
+            // the day and the hour, beside the level
+            if g.time_text != "" {
+                panel(214.0, 18.0, 132.0, 30.0) {
+                    radius(15.0)
+                    fill(glass)
+                    stroke(1.0, rim)
+                    text(66.0, 15.0, 14.0, g.time_text) { centre() colour(cream) }
+                }
+            }
             // the next goal, top right
             if show_next {
                 panel(sw - 18.0 - next_w, 18.0, next_w, 34.0) {
@@ -294,10 +322,14 @@ draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: stri
                     radius(16.0)
                     fill(hud.rgba(0.20, 0.13, 0.04, 0.82 * banner_alpha))
                     stroke(2.0, hud.rgba(1.0, 0.82, 0.40, 0.9 * banner_alpha))
-                    text(banner_w * 0.5, 16.0, 11.0, "MILESTONE") { centre() colour(hud.rgba(1.0, 0.82, 0.40, banner_alpha)) }
+                    text(banner_w * 0.5, 16.0, 11.0, g.banner_head) { centre() colour(hud.rgba(1.0, 0.82, 0.40, banner_alpha)) }
                     text(banner_w * 0.5, 40.0, 30.0, g.banner_title) { centre() colour(hud.rgba(1.0, 0.95, 0.80, banner_alpha)) }
                     text(banner_w * 0.5, 68.0, 16.0, g.banner_words) { centre() colour(hud.rgba(0.95, 0.85, 0.65, banner_alpha)) }
                 }
+            }
+            // asleep: the screen fades to black and back
+            if g.fade > 0.0 {
+                panel(0.0, 0.0, sw, sh) { fill(hud.rgba(0.0, 0.0, 0.02, g.fade)) }
             }
             // a toast, top middle
             if show_toast {
