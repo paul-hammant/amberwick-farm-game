@@ -1,0 +1,119 @@
+// The farm's fixed places to use with E (ae3d.usable): selling at the
+// trailer, the shop at the stall, the bed, fishing from the jetty's end and
+// the Big Harvest bell. Where each one stands, how near and how square on
+// the farmer must be, how long E is held, when each is there to use, and
+// which one a use was, for the game to act on. The field signs are
+// farm.fieldsigns; the animals' are farm.life; the machines' go with the
+// machines (main.ae).
+
+import ae3d.core
+import ae3d.engine
+import ae3d.behaviour
+import ae3d.usable
+import ae3d.core (Vec3)
+import ae3d.engine (Engine)
+import ae3d.usable (Usables, Action)
+import farm.rules
+import farm.rules (Ledger)
+import farm.fishing
+import farm.finale
+
+exports (Uses, uses, refresh, which, bed_open, NONE, SELL, SHOP, BED, FISH, BELL, trailer_at, stall_at, bed_at, BED_FROM, BED_UNTIL)
+
+// What a use was (which).
+const NONE = 0
+const SELL = 1
+const SHOP = 2
+const BED = 3
+const FISH = 4
+const BELL = 5
+
+// Where the trailer, the stall and the bed stand, on the ground.
+trailer_at() -> Vec3 { return core.vec3(3.0, 0.0, 5.0) }
+stall_at() -> Vec3 { return core.vec3(21.0, 0.0, 9.0) }
+bed_at() -> Vec3 { return core.vec3(0.0 - 22.5, 0.0, 0.0 - 13.4) }
+
+// The bed sleeps the night away from half past five in the evening until
+// five in the morning.
+const BED_FROM = 17.5
+const BED_UNTIL = 5.0
+
+struct Uses {
+    u: ptr          // *Usables, the signs' and the animals' too
+    sell: ptr       // *Action
+    shop: ptr       // *Action
+    bed: ptr        // *Action
+    fish: ptr       // *Action
+    bell: ptr       // *Action
+}
+
+// An object for an action to stand on, at `at`.
+spot(e: *Engine, name: string, at: Vec3) -> *GameObject {
+    o = engine.object(e, name, null)
+    behaviour.object_set_position(o, at)
+    return o
+}
+
+uses(e: *Engine) -> *Uses {
+    us = heap.new(Uses)
+    u = usable.usables_new(4.0)
+    us.u = u as ptr
+    // the trailer: sell the sack there
+    us.sell = usable.action(u, spot(e, "Trailer", trailer_at()), "E", "Sell grain") {
+        action_at(core.vec3(0.0, 1.0, 0.0))
+        action_reach(5.5)
+        action_angle(1.2)
+    } as ptr
+    // the stall: the farm shop
+    us.shop = usable.action(u, spot(e, "Stall", stall_at()), "E", "Farm shop") {
+        action_at(core.vec3(0.0, 1.2, 0.0))
+        action_reach(5.0)
+        action_angle(1.2)
+    } as ptr
+    // the bed in the farmhouse: held, so a step past it does not end the day
+    us.bed = usable.action(u, spot(e, "Bed", bed_at()), "E", "Sleep until morning") {
+        action_at(core.vec3(0.0, 0.7, 0.0))
+        action_reach(3.0)
+        action_angle(1.3)
+        action_hold(0.6)
+    } as ptr
+    // the jetty's end: fishing, once the rod is bought
+    us.fish = usable.action(u, spot(e, "Jetty end", fishing.spot()), "E", "Fish") {
+        action_at(core.vec3(0.0, 0.6, 0.0))
+        action_reach(3.5)
+        action_angle(1.4)
+    } as ptr
+    // the Big Harvest bell on the ridge, once bought; held a second
+    us.bell = usable.action(u, spot(e, "Bell", finale.bell_at()), "E", "Ring the Big Harvest bell") {
+        action_at(core.vec3(0.0, 2.6, 0.0))
+        action_reach(7.0)
+        action_angle(1.4)
+        action_hold(1.0)
+    } as ptr
+    // nothing bought yet: no bell, no rod
+    usable.action_enabled(us.bell, false)
+    usable.action_enabled(us.fish, false)
+    return us
+}
+
+// Each frame: the bell once it is bought, the rod once it is bought and
+// while no line is out.
+refresh(us: *Uses, l: *Ledger, fishing_now: bool) {
+    usable.action_enabled(us.bell, rules.owns(l, "bell"))
+    usable.action_enabled(us.fish, rules.owns(l, "rod") && !fishing_now)
+}
+
+// Which of these `a` is, NONE for another's (a sign's, an animal's, a machine's).
+which(us: *Uses, a: *Action) -> int {
+    p = a as ptr
+    if p == null { return NONE }
+    if p == us.sell { return SELL }
+    if p == us.shop { return SHOP }
+    if p == us.bed { return BED }
+    if p == us.fish { return FISH }
+    if p == us.bell { return BELL }
+    return NONE
+}
+
+// Whether the bed will sleep at `hour`.
+bed_open(hour: float) -> bool { return hour >= BED_FROM || hour < BED_UNTIL }

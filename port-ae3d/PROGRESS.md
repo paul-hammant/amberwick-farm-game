@@ -424,11 +424,17 @@ lacks are in tests/lib/farmtest (`assert_near`: AETHER_GAPS.md #1).
 | test_controls (32) | farm over ae3d.input, headless | no farm action shares an engine action's name; keys and buttons read back as bound |
 | test_screens (6) | farm.screens over ae3d.menu, headless | title, New Game, then the shop stays open and buys |
 | test_signs (9) | farm.fieldsigns over ae3d.usable, headless | which sign is in focus from where, the 0.6 s hold, a bought field's sign gone |
+| test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound
 again, the screens against the code before the menu fix, the signs with no
-hold, a longer reach and a sign left standing; the rule suites with the
-bigger sack's capacity changed.
+hold, a longer reach and a sign left standing; the uses with eight faults
+(the bed's and bell's holds, the stall's and trailer's reach, the bell and the
+rod's switches, which, the bed's hour); the rule suites with the bigger
+sack's capacity changed.
+
+The fixed places to use moved out of main.ae into farm.uses for this; the
+machines' prompts stay with the machines in main.ae.
 
 ## Next
 

@@ -1,0 +1,216 @@
+// The farm's places to use with E (farm.uses) through the engine's use
+// layer (ae3d.usable), with no window: an engine made but not run, the
+// trailer, the stall, the bed, the jetty's end and the bell built as the
+// game builds them, and the farmer's eye put near each. The seam is
+// ae3d.usable: what it focuses from where and how long E must be held, on
+// one side; which use it was and when each is there, on the other.
+
+import std.spec
+import farmtest
+import ae3d.core
+import ae3d.engine
+import ae3d.usable
+import ae3d.core (Vec3)
+import ae3d.usable (Usables, Action)
+import farm.rules
+import farm.rules (Ledger)
+import farm.land
+import farm.uses
+import farm.uses (Uses)
+import farm.fieldsigns
+
+const TICK = 0.016
+
+// The eye `out` metres south of `a`'s point along the ground, at a
+// standing farmer's height, and the way to the point.
+eye_near(a: ptr, out: float) -> (Vec3, Vec3) {
+    p = usable.action_point(a as *Action)
+    ex = p.x
+    ez = p.z + out
+    eye = core.vec3(ex, land.ground_at(ex, ez) + 1.7, ez)
+    return eye, core.v3_normalize(core.v3_sub(p, eye))
+}
+
+// What is in focus `out` metres from `a`.
+focused_from(us: *Uses, a: ptr, out: float) -> ptr {
+    eye, look = eye_near(a, out)
+    return usable.focus(us.u as *Usables, eye, look) as ptr
+}
+
+// E held for `seconds` at `a`, after a frame with it up (usable.hold
+// ignores a key already down when the focus came): whether it went off.
+held_for(us: *Uses, a: ptr, seconds: float) -> bool {
+    u = us.u as *Usables
+    _up = usable.hold(u, a as *Action, false, TICK)
+    t = 0.0
+    went = false
+    while t < seconds && !went {
+        went = usable.hold(u, a as *Action, true, TICK)
+        t = t + TICK
+    }
+    _let_go = usable.hold(u, a as *Action, false, TICK)
+    return went
+}
+
+// A farm that owns what is named.
+owning(what: string) -> *Ledger {
+    l = rules.ledger()
+    l.money = 1000000.0
+    _b = rules.buy(l, rules.shop_row(what))
+    return l
+}
+
+reach(fw: @keep ptr) {
+    spec.describe(fw, "where each is in reach") {
+        us = uses.uses(engine.engine_new())
+        uses.refresh(us, owning("bell"), false)
+        sold = focused_from(us, us.sell, 3.0)
+        spec.it("the trailer, from three metres") callback {
+            spec.assert_eq(uses.which(us, sold as *Action), uses.SELL, "the use in focus")
+        }
+        spec.it("the stall, from three metres") callback {
+            spec.assert_eq(uses.which(us, focused_from(us, us.shop, 3.0) as *Action), uses.SHOP, "the use in focus")
+        }
+        spec.it("the bed, from two metres") callback {
+            spec.assert_eq(uses.which(us, focused_from(us, us.bed, 2.0) as *Action), uses.BED, "the use in focus")
+        }
+        spec.it("the bell, from four metres down the ridge") callback {
+            spec.assert_eq(uses.which(us, focused_from(us, us.bell, 4.0) as *Action), uses.BELL, "the use in focus")
+        }
+        spec.it("the trailer, from where the farmer sells in demo 2") callback {
+            eye = core.vec3(4.0, 1.7, 9.5)
+            a = usable.focus(us.u as *Usables, eye, core.v3_sub(core.vec3(3.0, 1.0, 5.0), eye))
+            spec.assert_eq(uses.which(us, a), uses.SELL, "the use in focus")
+        }
+        spec.it("none from a metre past its reach") callback {
+            spec.assert_true(focused_from(us, us.sell, 6.5) != us.sell, "the trailer at 6.5 m")
+            spec.assert_true(focused_from(us, us.shop, 6.0) != us.shop, "the stall at 6 m")
+            spec.assert_true(focused_from(us, us.bed, 4.0) != us.bed, "the bed at 4 m")
+            spec.assert_true(focused_from(us, us.bell, 8.0) != us.bell, "the bell at 8 m")
+        }
+        spec.it("none with the farmer's back to it") callback {
+            eye, look = eye_near(us.shop, 3.0)
+            spec.assert_true(usable.focus(us.u as *Usables, eye, core.v3_neg(look)) == null, "something in focus looking away")
+        }
+    }
+}
+
+holding(fw: @keep ptr) {
+    spec.describe(fw, "how long E is held") {
+        us = uses.uses(engine.engine_new())
+        uses.refresh(us, owning("bell"), false)
+        spec.it("the shop opens on a tap") callback {
+            spec.assert_true(held_for(us, us.shop, TICK), "the shop after one frame")
+        }
+        spec.it("the sack sells on a tap") callback {
+            spec.assert_true(held_for(us, us.sell, TICK), "selling after one frame")
+        }
+        spec.it("the bed does not, so a step past it does not end the day") callback {
+            spec.assert_false(held_for(us, us.bed, 0.3), "sleep after 0.3 s")
+        }
+        spec.it("the bed sleeps after 0.6 s") callback {
+            spec.assert_true(held_for(us, us.bed, 0.62), "sleep after 0.62 s")
+        }
+        spec.it("the bell is not rung by the 0.6 s that sleeps") callback {
+            spec.assert_false(held_for(us, us.bell, 0.6), "the bell after 0.6 s")
+        }
+        spec.it("the bell rings after a second") callback {
+            spec.assert_true(held_for(us, us.bell, 1.02), "the bell after 1.02 s")
+        }
+        spec.it("held on, a use goes once, not every frame") callback {
+            u = us.u as *Usables
+            _up = usable.hold(u, us.shop as *Action, false, TICK)
+            first = usable.hold(u, us.shop as *Action, true, TICK)
+            second = usable.hold(u, us.shop as *Action, true, TICK)
+            spec.assert_true(first && !second, "the shop on two frames held")
+        }
+    }
+}
+
+when_there(fw: @keep ptr) {
+    spec.describe(fw, "when each is there") {
+        us = uses.uses(engine.engine_new())
+        spec.it("on a new farm the bell is not there to ring") callback {
+            spec.assert_true(focused_from(us, us.bell, 4.0) != us.bell, "the bell in focus unbought")
+        }
+        spec.it("nor the jetty to fish from") callback {
+            spec.assert_true(focused_from(us, us.fish, 2.0) != us.fish, "fishing in focus without a rod")
+        }
+        uses.refresh(us, owning("rod"), false)
+        spec.it("refreshed for a farm with a rod and no bell, still no bell") callback {
+            spec.assert_true(focused_from(us, us.bell, 4.0) != us.bell, "the bell in focus unbought")
+        }
+        uses.refresh(us, owning("bell"), false)
+        spec.it("the bell bought, it is") callback {
+            spec.assert_eq(uses.which(us, focused_from(us, us.bell, 4.0) as *Action), uses.BELL, "the use in focus")
+        }
+        rod = owning("rod")
+        uses.refresh(us, rod, false)
+        spec.it("the rod bought, the jetty's end is") callback {
+            spec.assert_eq(uses.which(us, focused_from(us, us.fish, 2.0) as *Action), uses.FISH, "the use in focus")
+        }
+        uses.refresh(us, rod, true)
+        spec.it("but not while the line is out") callback {
+            spec.assert_true(focused_from(us, us.fish, 2.0) != us.fish, "fishing in focus while fishing")
+        }
+    }
+}
+
+which_use(fw: @keep ptr) {
+    spec.describe(fw, "which use it was") {
+        e = engine.engine_new()
+        us = uses.uses(e)
+        spec.it("each of the five is itself") callback {
+            spec.assert_eq(uses.which(us, us.sell as *Action), uses.SELL, "the trailer's")
+            spec.assert_eq(uses.which(us, us.shop as *Action), uses.SHOP, "the stall's")
+            spec.assert_eq(uses.which(us, us.bed as *Action), uses.BED, "the bed's")
+            spec.assert_eq(uses.which(us, us.fish as *Action), uses.FISH, "the jetty's")
+            spec.assert_eq(uses.which(us, us.bell as *Action), uses.BELL, "the bell's")
+        }
+        spec.it("nothing in focus is none of them") callback {
+            spec.assert_eq(uses.which(us, null as *Action), uses.NONE, "no action")
+        }
+        fs = fieldsigns.field_signs(e, us.u as *Usables, rules.ledger())
+        eye, look = sign_eye(1)
+        sign = usable.focus(us.u as *Usables, eye, look)
+        spec.it("a FOR SALE sign's is none of them") callback {
+            spec.assert_eq(fieldsigns.field_of(fs, sign), 1, "the barley's sign in focus")
+            spec.assert_eq(uses.which(us, sign), uses.NONE, "a sign's action")
+        }
+    }
+}
+
+sign_eye(i: int) -> (Vec3, Vec3) {
+    x, z, nx, nz = fieldsigns.spot(i)
+    eye = core.vec3(x + nx * 3.0, land.ground_at(x, z) + 1.7, z + nz * 3.0)
+    return eye, core.v3_sub(core.vec3(x, land.ground_at(x, z) + 1.3, z), eye)
+}
+
+bed(fw: @keep ptr) {
+    spec.describe(fw, "when the bed sleeps") {
+        spec.it("not in the day") callback {
+            spec.assert_false(uses.bed_open(12.0), "noon")
+            spec.assert_false(uses.bed_open(17.49), "17:29")
+            spec.assert_false(uses.bed_open(5.0), "05:00")
+        }
+        spec.it("from half past five in the evening") callback {
+            spec.assert_true(uses.bed_open(17.5), "17:30")
+            spec.assert_true(uses.bed_open(23.0), "23:00")
+        }
+        spec.it("until five in the morning") callback {
+            spec.assert_true(uses.bed_open(0.0), "midnight")
+            spec.assert_true(uses.bed_open(4.99), "04:59")
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the places to use (farm.uses) through ae3d.usable")
+    reach(fw)
+    holding(fw)
+    when_there(fw)
+    which_use(fw)
+    bed(fw)
+    return spec.run_summary(fw)
+}
