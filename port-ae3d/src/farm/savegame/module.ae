@@ -30,6 +30,8 @@ struct SaveWorld {
     player_x: float                // where the farmer stood, and which way he faced
     player_z: float
     player_yaw: float
+    third: int                     // the camera on foot: 0 first person, 1 third (V)
+    cam_mode: int                  // in a machine: 0 chase, 1 cab, 2 high (V)
 }
 
 world_new(cap: int) -> *SaveWorld {
@@ -115,6 +117,8 @@ encode(l: *Ledger, w: *SaveWorld) -> ptr {
     put_num(o, "player_x", w.player_x)
     put_num(o, "player_z", w.player_z)
     put_num(o, "player_yaw", w.player_yaw)
+    put_int(o, "third", w.third)
+    put_int(o, "cam_mode", w.cam_mode)
     return o
 }
 
@@ -213,6 +217,10 @@ decode(o: ptr, l: *Ledger, w: *SaveWorld, cap: int) -> bool {
     w.player_x = num(o, "player_x", 0.0)
     w.player_z = num(o, "player_z", 18.0)
     w.player_yaw = num(o, "player_yaw", 0.0)
+    // the cameras, first person and the chase view in a save from before them
+    w.third = int_of(o, "third", 0)
+    w.cam_mode = int_of(o, "cam_mode", 0)
+    if w.cam_mode < 0 || w.cam_mode > 2 { w.cam_mode = 0 }
     return true
 }
 

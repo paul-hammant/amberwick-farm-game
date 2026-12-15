@@ -1,0 +1,109 @@
+// The short grass by the farmer's feet (ae3d.grass): blades made on the
+// GPU over the valley floor, swaying in the one wind, bent by the farmer
+// and the machines (the pushers), drawn only near the camera and gone into
+// the painted ground beyond. Kept off the crop fields, the yard, the lanes,
+// the pond and the buildings.
+
+import std.math (sqrt)
+import ae3d.core
+import ae3d.engine
+import ae3d.grass
+import ae3d.core (Vec3)
+import ae3d.engine (Engine)
+import ae3d.grass (GrassField)
+import farm.land
+import farm.rules
+import farm.lanes
+import ae3d.ribbons
+import ae3d.ribbons (Ribbon)
+
+exports (Meadow, meadow, set_on)
+
+// The valley the grass covers: every field, the yard and the pond with room.
+const X0 = 0.0 - 160.0
+const Z0 = 0.0 - 130.0
+const SIZE_X = 330.0
+const SIZE_Z = 290.0
+const TEXELS = 2.0
+
+// Near the farmer only: full height to FADE_START metres, gone by FADE_END
+// into the painted ground, which carries the colour on from there.
+const FADE_START = 14.0
+const FADE_END = 26.0
+
+struct Meadow {
+    field: ptr      // *GrassField
+    on: bool
+}
+
+height_at(context: ptr, x: float, z: float) -> float { return land.ground_at(x, z) }
+
+meadow(e: *Engine) -> *Meadow {
+    m = heap.new(Meadow)
+    f = grass.grass_field_new(e, X0, Z0, SIZE_X, SIZE_Z, TEXELS)
+    m.field = f as ptr
+    m.on = true
+    grass.grass_field_set_height_fn(f, height_at, null)
+    // the land's grass ramp, #374718 at the root to #7d8c3e at the tip,
+    // with the dry straw coming through
+    grass.grass_field_set_ground(f, 1.0, 1.0, 1.0, "")
+    grass.grass_field_set_colours(f, core.vec3(0.17, 0.23, 0.07), core.vec3(0.36, 0.45, 0.15), 0.25)
+    grass.grass_field_set_blades(f, 0.16, 0.035, 1.4)
+    grass.grass_field_set_fade(f, FADE_START, FADE_END)
+    grass.grass_field_set_pushable(f, 1.0)
+    // off the crop fields (their own plants are there) and the yard's earth
+    k = 0
+    while k < rules.field_count() {
+        grass.grass_field_clear_rect(f, grass.CLEAR_BUILDINGS, rules.field_rect(k, 0), rules.field_rect(k, 1), rules.field_rect(k, 2), rules.field_rect(k, 3))
+        k = k + 1
+    }
+    grass.grass_field_clear_rect(f, grass.CLEAR_BUILDINGS, 0.0 - 31.0, 0.0 - 27.0, 31.0, 27.0)
+    // the pond and its muddy edge
+    grass.grass_field_clear_circle(f, grass.CLEAR_WATER, land.POND_X, land.POND_Z, land.POND_R + 2.0)
+    // the lanes' wheel tracks and the footpath (farm.lanes): a lane keeps
+    // its strip of grass between the tracks
+    i = 0
+    while i < lanes.lane_count() {
+        clear_lane(f, lanes.lane_ribbon(i), lanes.lane_tracks(i), lanes.lane_width(i))
+        i = i + 1
+    }
+    return m
+}
+
+// A lane's line cleared segment by segment: both tracks, or its one band.
+clear_lane(f: *GrassField, r: *Ribbon, tracks: float, width: float) {
+    k = 1
+    while k < ribbons.ribbon_points(r) {
+        ax = ribbons.ribbon_point_x(r, k - 1)
+        az = ribbons.ribbon_point_z(r, k - 1)
+        bx = ribbons.ribbon_point_x(r, k)
+        bz = ribbons.ribbon_point_z(r, k)
+        if tracks > 0.0 {
+            dx = bx - ax
+            dz = bz - az
+            len = sqrt(dx * dx + dz * dz)
+            if len > 0.001 {
+                // across the lane, half the tracks' spacing either way
+                ox = 0.0 - dz / len * tracks * 0.5
+                oz = dx / len * tracks * 0.5
+                grass.grass_field_clear_line(f, grass.CLEAR_PATHS, ax + ox, az + oz, bx + ox, bz + oz, width + 0.5)
+                grass.grass_field_clear_line(f, grass.CLEAR_PATHS, ax - ox, az - oz, bx - ox, bz - oz, width + 0.5)
+            }
+        } else {
+            grass.grass_field_clear_line(f, grass.CLEAR_PATHS, ax, az, bx, bz, width + 0.6)
+        }
+        k = k + 1
+    }
+}
+
+// The settings' Low quality has none.
+set_on(m: *Meadow, e: *Engine, on: bool) {
+    if m.on == on { return }
+    m.on = on
+    f = m.field as *GrassField
+    k = 0
+    while k < grass.LODS {
+        grass.grass_field_model(f, k).visible = on
+        k = k + 1
+    }
+}

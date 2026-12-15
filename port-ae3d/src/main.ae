@@ -38,6 +38,8 @@ import farm.rules
 import farm.player
 import farm.controls
 import farm.uses
+import farm.meadow
+import farm.meadow (Meadow)
 import farm.uses (Uses)
 import farm.scythe
 import farm.harvest
@@ -91,6 +93,7 @@ struct Farm {
     field_share: float
     field_at: int       // the field stood in, or -1
     scene: ptr          // *Scenery: the mills, the village, the pond
+    meadow: ptr         // *Meadow: the short grass near the farmer, or null
     tractor: ptr        // *Machine, once bought
     combine: ptr
     driving: ptr        // *Machine being driven, or null
@@ -184,6 +187,7 @@ start(state: ptr, go: *GameObject) {
     if !debug.skipped("lanes") { lanes.lanes(e) }
     if !debug.skipped("trees") { _n = nature.nature(e) }
     if !debug.skipped("scenery") { f.scene = scenery.scenery(e) as ptr }
+    if !debug.skipped("meadow") && !debug.skipped("lanes") { f.meadow = meadow.meadow(e) as ptr }
     f.ledger = rules.ledger() as ptr
     l = f.ledger as *Ledger
     if debug.all_unlocked() { rules.unlock_all(l) }
@@ -284,6 +288,9 @@ save_game(f: *Farm, e: *Engine) -> bool {
     w = savegame.world_new(h.cut_count)
     w.hour = f.hour
     w.play_seconds = f.played + f.time
+    w.third = 0
+    if f.third { w.third = 1 }
+    w.cam_mode = f.cam_mode
     k = 0
     while k < h.cut_count {
         (w.cut_codes as int[])[k] = (h.cut_codes as int[])[k]
@@ -366,6 +373,8 @@ load_game(f: *Farm, e: *Engine) -> bool {
     if !ok { return false }
     rules.refresh(l)
     f.played = w.play_seconds
+    f.third = w.third != 0
+    f.cam_mode = w.cam_mode
     f.earned_at_dawn = l.earned
     // the fields bought: their signs down
     i = 0
@@ -939,7 +948,9 @@ settings(f: *Farm, e: *Engine) {
     sound.set_volume(f.sounds as *Sounds, screens.volume(sc))
     f.music = screens.music_on(sc)
     if f.player != null { (f.player as *Player).sensitivity = screens.sensitivity(sc) }
-    if screens.low_quality(sc) {
+    low = screens.low_quality(sc)
+    if f.meadow != null { meadow.set_on(f.meadow as *Meadow, e, !low) }
+    if low {
         engine.engine_set_shadow_distance(e, 80.0)
     } else {
         engine.engine_set_shadow_distance(e, core.env_float("AMBERWICK_SHADOW_DISTANCE", 160.0))

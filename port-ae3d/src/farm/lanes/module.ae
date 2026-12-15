@@ -4,19 +4,49 @@
 // the yard to the home field, and the pressed tracks in the yard from the
 // east gate to the trailer and on to the barn door. Ribbons on the land.
 
+import std.list
 import ae3d.core
 import ae3d.engine
 import ae3d.ribbons
 import farm.land
 
+extern calloc(count: int, size: int) -> ptr
+
+exports (lanes, lane_count, lane_ribbon, lane_tracks, lane_width)
+
 ground(context: ptr, x: float, z: float) -> float {
     return land.ground_at(x, z)
 }
 
+// Every lane laid, for the grass to keep off (farm.meadow): its ribbon, the
+// spacing of its two tracks (0 for one band) and a track's width.
+var g_lanes = null as ptr
+var g_tracks = null as ptr
+var g_widths = null as ptr
+
 // A lane out in the valley: two tracks 1.5 m apart, grass between.
-lane(e: *Engine, r: *Ribbon) {
+lane(e: *Engine, r: *Ribbon, tracks: float, width: float) {
     engine.engine_add_model(e, ribbons.ribbon_model(r))
+    if g_lanes == null {
+        g_lanes = list.list_new()
+        g_tracks = calloc(32, 8)
+        g_widths = calloc(32, 8)
+    }
+    n = list.list_size(g_lanes)
+    if n >= 32 { return }
+    list.list_add_raw(g_lanes, r as ptr)
+    (g_tracks as float[])[n] = tracks
+    (g_widths as float[])[n] = width
 }
+
+lane_count() -> int {
+    if g_lanes == null { return 0 }
+    return list.list_size(g_lanes)
+}
+lane_ribbon(i: int) -> *Ribbon { return list.list_get_raw(g_lanes, i) as *Ribbon }
+lane_tracks(i: int) -> float { return (g_tracks as float[])[i] }
+lane_width(i: int) -> float { return (g_widths as float[])[i] }
+
 
 lanes(e: *Engine) {
     // A: the yard's east mouth, along the home field's north edge, to the sunflowers
@@ -33,7 +63,7 @@ lanes(e: *Engine) {
         ribbon_point(90.0, 5.2)
         ribbon_point(96.0, 4.0)
         ribbon_point(110.0, 0.0 - 8.0)
-    })
+    }, 1.5, 0.62)
     // B: the north mouth to the barley
     lane(e, ribbons.ribbon(0.62) {
         ribbon_ground(ground, null)
@@ -44,7 +74,7 @@ lanes(e: *Engine) {
         ribbon_point(0.0 - 4.0, 0.0 - 24.0)
         ribbon_point(0.0 - 4.0, 0.0 - 40.0)
         ribbon_point(0.0 - 4.0, 0.0 - 46.0)
-    })
+    }, 1.5, 0.62)
     // C: the south mouth down to the corn by the stream
     lane(e, ribbons.ribbon(0.62) {
         ribbon_ground(ground, null)
@@ -56,7 +86,7 @@ lanes(e: *Engine) {
         ribbon_point(18.0, 52.0)
         ribbon_point(40.0, 70.0)
         ribbon_point(60.0, 96.0)
-    })
+    }, 1.5, 0.62)
     // D: the west mouth to the pumpkins
     lane(e, ribbons.ribbon(0.62) {
         ribbon_ground(ground, null)
@@ -67,7 +97,7 @@ lanes(e: *Engine) {
         ribbon_point(0.0 - 28.0, 10.0)
         ribbon_point(0.0 - 44.0, 20.0)
         ribbon_point(0.0 - 50.0, 28.0)
-    })
+    }, 1.5, 0.62)
     // E: the north-west mouth up to the lavender ridge
     lane(e, ribbons.ribbon(0.62) {
         ribbon_ground(ground, null)
@@ -78,7 +108,7 @@ lanes(e: *Engine) {
         ribbon_point(0.0 - 20.0, 0.0 - 24.0)
         ribbon_point(0.0 - 46.0, 0.0 - 52.0)
         ribbon_point(0.0 - 62.0, 0.0 - 70.0)
-    })
+    }, 1.5, 0.62)
     // F: the south-west mouth to the pond
     lane(e, ribbons.ribbon(0.62) {
         ribbon_ground(ground, null)
@@ -89,7 +119,7 @@ lanes(e: *Engine) {
         ribbon_point(0.0 - 12.0, 26.0)
         ribbon_point(0.0 - 40.0, 56.0)
         ribbon_point(0.0 - 62.0, 84.0)
-    })
+    }, 1.5, 0.62)
     // the footpath from the yard to the home field's gate: narrower, paler
     lane(e, ribbons.ribbon(1.1) {
         ribbon_ground(ground, null)
@@ -103,7 +133,7 @@ lanes(e: *Engine) {
         ribbon_point(34.0, 14.0)
         ribbon_point(36.0, 20.0)
         ribbon_point(46.0, 22.0)
-    })
+    }, 0.0, 1.1)
     // the pressed tracks in the yard: the east gate to the trailer, then the barn door
     lane(e, ribbons.ribbon(0.7) {
         ribbon_ground(ground, null)
@@ -120,5 +150,5 @@ lanes(e: *Engine) {
         ribbon_point(6.4, 3.2)
         ribbon_point(10.0, 0.0 - 1.6)
         ribbon_point(13.6, 0.0 - 5.6)
-    })
+    }, 1.9, 0.7)
 }
