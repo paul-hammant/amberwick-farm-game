@@ -78,7 +78,7 @@ scythe(e: *Engine) -> *Scythe {
     sleeve = seg(v(0.62, 0.0 - 0.50, 0.0 - 0.12), v(0.42, 0.0 - 0.34, 0.0 - 0.36), 0.10, 0.11, 0.2, 0.14, 0.11, 0.05)
     collar = seg(core.v3_add(collar_at, v(0.0, 0.0, 0.03)), core.v3_add(collar_at, v(0.0, 0.0, 0.0 - 0.04)), 0.05, 0.06, 0.0, 0.22, 0.23, 0.25)
     vm = viewmodel.viewmodel(e) {
-        lens(62.0, 0.02)
+        if core.env_int("AMBERWICK_LENS", 0) != 0 { lens(62.0, 0.02) }
         hold(snath)
         hold(grip)
         hold(wrap)

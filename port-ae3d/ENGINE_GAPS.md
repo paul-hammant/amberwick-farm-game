@@ -51,3 +51,28 @@ the GPU. Workaround: none yet; Vulkan is the default.
 
 To see it: `AE3D_API=opengl AE3D_PERF=1 ./build/amberwick` against
 `AMBERWICK_CROP_HOOKS=0`.
+
+## 5. A view-model's foreground lens hides distant creatures
+
+With `viewmodel.lens(62.0, 0.02)` (ae3d.viewmodel, which calls
+`core.camera_set_foreground_lens`), the flocks of `ae3d.creatures` more than
+some 15-20 m away are not drawn, on Vulkan and OpenGL alike: the cows in their
+pasture and the horses in their paddock vanish from a first-person view while
+the fences round them draw. Near ones (the hens round the player) still show.
+Without the lens call they all draw, and the held scythe draws at the
+camera's own field of view. Logged positions confirm the creatures are where
+they should be; only their drawing goes.
+
+To see it: `examples/creatures.ae` with a `viewmodel.viewmodel(e) { lens(62.0,
+0.02) hold(some_model) }` added and the camera 25 m from the sheep.
+
+Workaround: no `lens()` (the port's scythe uses the camera's lens;
+`AMBERWICK_LENS=1` puts it back to show the fault).
+
+Still open after the workaround (three tries: no lens, frustum culling off,
+hiding the view-model): from inside the cows' pasture, at (-6, 64) looking
+at the herd 18 m off at (-15, 80), the cows are not drawn while the scythe is
+held; hiding the view-model (`AMBERWICK_NO_SCYTHE=1`) shows them, and so does
+the fly camera at the same spot. From outside the pasture (at (-15, 52)),
+scythe held, they draw. `AMBERWICK_FRUSTUM=0` turns the engine's frustum
+culling off and does not bring them back, so it is not the sphere cull.

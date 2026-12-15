@@ -20,6 +20,10 @@ struct Sounds {
     chime: ptr
     pour: ptr
     engine: ptr
+    cluck: ptr
+    moo: ptr
+    bark: ptr
+    caw: ptr
     pop_up: float          // the gather pops climb while gathering
 }
 
@@ -106,6 +110,37 @@ sounds(e: *Engine) -> *Sounds {
         gain(0.0)  tag("rev")
         glide(0.25)
     } as ptr
+    // a hen's cluck: a short buzzy chirp falling
+    s.cluck = synth.voice(m, "world") {
+        square(620.0, 1.0, 0.3)  sweep(0.6, 0.06)
+        bandpass(1200.0, 2.0)
+        adsr(0.002, 0.05, 0.0, 0.03)
+        gain(0.10)
+    } as ptr
+    // a cow's moo: a low saw opening and closing
+    s.moo = synth.voice(m, "world") {
+        saw(110.0)  sweep(0.85, 1.2)
+        lowpass(500.0, 2.0)  lfo(1.2, 0.5)
+        adsr(0.25, 0.4, 0.7, 0.5)
+        gain(0.14)
+    } as ptr
+    // the dog's bark: a burst of noise and a falling tone
+    s.bark = synth.voice(m, "world") {
+        saw(380.0)  sweep(0.55, 0.12)
+        white(0.4)
+        bandpass(900.0, 1.2)
+        adsr(0.004, 0.08, 0.0, 0.06)
+        drive(2.0, 0.6)
+        gain(0.16)
+    } as ptr
+    // a crow's caw: a harsh nasal tone
+    s.caw = synth.voice(m, "ambience") {
+        saw(720.0)  sweep(0.8, 0.25)
+        square(1440.0, 0.3)
+        bandpass(1500.0, 3.0)
+        adsr(0.01, 0.2, 0.3, 0.15)
+        gain(0.08)
+    } as ptr
     s.mixer = m as ptr
     s.player = synth.play(e, m) as ptr
     s.pop_up = 1.0
@@ -155,4 +190,18 @@ engine(s: *Sounds, on: bool, load: float) {
     synth.set_pitch(v, 0.85 + 0.9 * load)
     synth.set(v, "throat", 260.0 + 600.0 * load)
     synth.set(v, "rev", 0.10 + 0.08 * load)
+}
+
+cluck(s: *Sounds, pitch: float) {
+    synth.set_pitch(s.cluck as *SynthVoice, pitch)
+    synth.trigger(s.cluck as *SynthVoice, 0.04)
+}
+moo(s: *Sounds, pitch: float) {
+    synth.set_pitch(s.moo as *SynthVoice, pitch)
+    synth.trigger(s.moo as *SynthVoice, 1.1)
+}
+bark(s: *Sounds) { synth.trigger(s.bark as *SynthVoice, 0.06) }
+caw(s: *Sounds, pitch: float) {
+    synth.set_pitch(s.caw as *SynthVoice, pitch)
+    synth.trigger(s.caw as *SynthVoice, 0.2)
 }

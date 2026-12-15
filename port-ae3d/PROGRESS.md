@@ -208,7 +208,39 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
 - Shots: shots/m-tractor (mowing the home field), m-parked, m-unload.
 - To check by hand: the driving feel; the engine's sound.
 
+## Phase 7: life (done)
+
+- `farm.life`: every kind a flock of `ae3d.creatures`, steered by its
+  behaviours and animated by its parts (heads that nod to graze, legs that
+  stride in pairs, wings, wagging and swaying tails), voxel-block bodies.
+  - Ten hens peck about the yard and scatter from the farmer (his pusher);
+    every 30-60 s one lays an egg that twinkles; walk over it to take it
+    (eggs sell at the trailer, $25).
+  - Five cows, Daisy, Clover, Mabel, Rosie and Bella, graze the pasture;
+    hold E to milk one, once a day ($90).
+  - Biscuit the dog trots to the farmer's heel, stops when he stops, wags
+    slower and slower as he stands; E pets him (a bark, a hard wag).
+  - 24 sheep on the west slope, seven ducks paddling the pond, four horses in
+    a new paddock north-east of the barley, a cat asleep on a bale.
+  - Crows: every few minutes a flock flies in, comes down in an owned field
+    and eats patches of it (stubbled, no grain), five more circling over
+    them; the farmer within 10 m or a machine within 16 m sends them off;
+    the Scarecrow (bought; stands in the home field) turns them away first.
+  - Butterflies over the home field's edge, rabbits at the field edges that
+    bolt from the camera, a flock of birds crossing high, a fish jumping in
+    the pond now and then with rings (ae3d.wakes).
+  - Beehives (bought): three skeps by the sunflowers, bees about them and
+    the flowers, honey to six jars (a jar a 90 s, slower in rain); E takes it.
+- Sounds: clucks near the coop, moos near the pasture, caws when the crows
+  are down, a bark, all synthesised.
+- The goods ride in the sack and sell at the trailer with the grain.
+- Debug: `AMBERWICK_CROWS=1` (a flock overhead, coming down at once),
+  `AMBERWICK_LIFE_LOG=1`, `AMBERWICK_SKIP=life`.
+- The scythe is drawn at the camera's own lens: the view-model's foreground
+  lens hid distant creatures (ENGINE_GAPS.md 5, with an open case).
+- Shots: shots/l-yard (hens, dog), l-cows, l-horses, l-pond (ducks), l-crows.
+
 ## Next
 
-Phase 7: life (chickens and eggs, cows and milk, the dog, sheep, ducks,
-horses, a cat, crows and the scarecrow, wildlife, beehives).
+Phase 8: weather and time (day and night, lamps and the lantern, fireflies,
+shooting stars, sleep and the morning report, rain, thunder, the rainbow).

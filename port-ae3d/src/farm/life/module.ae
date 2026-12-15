@@ -1,0 +1,1068 @@
+// farm.life: the animals and the wildlife, after the original's src/life.
+// Every kind is a flock of ae3d.creatures (docs/creatures.md): one instanced
+// model for the bodies and one for each moving part (a head that nods to
+// graze, legs that stride in pairs, wings that flap, a tail that wags),
+// steered by Reynolds' behaviours and animated without a skeleton. The
+// bodies are chunky voxel blocks, facing +z.
+//
+// - Ten chickens peck about the yard and scatter from the farmer; now and
+//   then one lays an egg in the straw (a soft twinkle), picked up by
+//   walking over it.
+// - Five cows, each with her name, graze the pasture; E milks one once a day.
+// - The dog (Biscuit) trots after the farmer, sits when he stops, naps if he
+//   stands long, and wags when petted (E).
+// - Sheep on the west slope, ducks paddling the pond, four horses in their
+//   paddock, a cat asleep on a bale by the barn.
+// - Crows fly in every few minutes, land in an owned field and eat patches
+//   of it, a few circling overhead; the farmer or a machine near them
+//   scares them off, and the Scarecrow keeps every flock away.
+// - Butterflies over the field edges, rabbits at them that bolt, a flock
+//   of birds crossing high, fish jumping in the pond.
+// - Beehives (bought): three skeps by the sunflowers, bees between them and
+//   the flowers, honey filling to six jars (faster while the sunflowers
+//   stand, slower in rain); E takes it.
+
+import std.list
+import std.string
+import ae3d.core
+import ae3d.engine
+import ae3d.loader
+import ae3d.behaviour
+import ae3d.creatures
+import ae3d.creatures (Flock)
+import ae3d.usable
+import ae3d.usable (Usables)
+import ae3d.wakes
+import ae3d.wakes (Wakes)
+import farm.vox
+import farm.vox (VoxModel)
+import farm.land
+import farm.crops
+import farm.crops (Field)
+import farm.rules
+import farm.rules (Ledger)
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+extern sqrt(x: float) -> float
+extern atan2(y: float, x: float) -> float
+extern calloc(count: int, size: int) -> ptr
+
+const HENS = 10
+const COWS = 5
+const EGGS = 24
+const CROWS = 16
+const CIRCLERS = 5
+
+const COOP_X = 0.0 - 25.0
+const COOP_Z = 18.0
+const HIVE_X = 92.0
+const HIVE_Z = 0.0 - 6.0
+
+var g_seed = 4711
+
+rnd() -> float {
+    g_seed = (g_seed * 1103515245 + 12345) & 2147483647
+    return (g_seed as float) / 2147483648.0
+}
+
+height_at(context: ptr, x: float, z: float) -> float { return land.ground_at(x, z) }
+
+// The pond's surface, for the ducks and the fish.
+water_at(context: ptr, x: float, z: float) -> float { return land.WATER_Y }
+
+// ── Voxel bodies ───────────────────────────────────────────────────────
+
+// A box into a mesh, its middle at (x, y, z), w by h by d.
+blk(mesh: ptr, x: float, y: float, z: float, w: float, h: float, d: float) {
+    hx = w * 0.5
+    hy = h * 0.5
+    hz = d * 0.5
+    face(mesh, x, y, z, hx, hy, hz, 1.0, 0.0, 0.0)
+    face(mesh, x, y, z, hx, hy, hz, 0.0 - 1.0, 0.0, 0.0)
+    face(mesh, x, y, z, hx, hy, hz, 0.0, 1.0, 0.0)
+    face(mesh, x, y, z, hx, hy, hz, 0.0, 0.0 - 1.0, 0.0)
+    face(mesh, x, y, z, hx, hy, hz, 0.0, 0.0, 1.0)
+    face(mesh, x, y, z, hx, hy, hz, 0.0, 0.0, 0.0 - 1.0)
+}
+
+// One face of a box, its normal (nx, ny, nz).
+face(mesh: ptr, x: float, y: float, z: float, hx: float, hy: float, hz: float, nx: float, ny: float, nz: float) {
+    ux = 0.0
+    uy = 0.0
+    uz = 0.0
+    vx = 0.0
+    vy = 0.0
+    vz = 0.0
+    if nx != 0.0 {
+        uy = hy
+        vz = hz * nx
+    }
+    if ny != 0.0 {
+        uz = hz
+        vx = hx * ny
+    }
+    if nz != 0.0 {
+        ux = hx
+        vy = hy * nz
+    }
+    cx = x + nx * hx
+    cy = y + ny * hy
+    cz = z + nz * hz
+    n = core.vec3(nx, ny, nz)
+    b = core.mesh_vertex_count(mesh)
+    core.mesh_push_vertex(mesh, core.vec3(cx - ux - vx, cy - uy - vy, cz - uz - vz), 0.0, 0.0, n)
+    core.mesh_push_vertex(mesh, core.vec3(cx + ux - vx, cy + uy - vy, cz + uz - vz), 1.0, 0.0, n)
+    core.mesh_push_vertex(mesh, core.vec3(cx + ux + vx, cy + uy + vy, cz + uz + vz), 1.0, 1.0, n)
+    core.mesh_push_vertex(mesh, core.vec3(cx - ux + vx, cy - uy + vy, cz - uz + vz), 0.0, 1.0, n)
+    core.mesh_push_triangle(mesh, b, b + 1, b + 2)
+    core.mesh_push_triangle(mesh, b, b + 2, b + 3)
+}
+
+// A model of the mesh, in one colour (sRGB hex), drawn in the engine.
+shape(e: *Engine, mesh: @keep ptr, hex: int) -> *Model {
+    m = core.model_new()
+    core.model_set_mesh(m, mesh)
+    r = vox.channel(hex, 16)
+    g = vox.channel(hex, 8)
+    b = vox.channel(hex, 0)
+    core.model_matte(m, r, g, b)
+    core.model_set_double_sided(m, true)
+    engine.engine_add_model(e, m)
+    return m
+}
+
+one_box(e: *Engine, x: float, y: float, z: float, w: float, h: float, d: float, hex: int) -> *Model {
+    mesh = core.mesh_create()
+    blk(mesh, x, y, z, w, h, d)
+    return shape(e, mesh, hex)
+}
+
+// ── The state ──────────────────────────────────────────────────────────
+
+struct Life {
+    hens: ptr                  // *Flock
+    eggs: ptr                  // *Model, instanced
+    egg_at: ptr                // float[EGGS * 3]: x, z, 1 lying
+    egg_clock: float
+    cows: ptr
+    cow_objects: ptr           // list of *GameObject, following the cows
+    cow_actions: ptr           // list of *Action
+    milked_day: ptr            // int[COWS]
+    dog: ptr                   // *Flock of one
+    dog_object: ptr            // *GameObject following the dog, for petting
+    dog_action: ptr            // *Action
+    dog_still: float           // seconds the farmer has stood still
+    dog_wag: float             // seconds of wagging left
+    sheep: ptr
+    ducks: ptr
+    horses: ptr
+    crows: ptr
+    circlers: ptr
+    crow_state: int            // 0 away, 1 coming, 2 down, 3 going
+    crow_clock: float          // seconds to the next state
+    crow_x: float              // where they come down
+    crow_z: float
+    crow_field: int            // the field they are in (its place in the list), or -1
+    crow_bite: float
+    butterflies: ptr
+    rabbits: ptr
+    birds: ptr
+    bees: ptr
+    hives: ptr                 // *VoxModel, shown once bought
+    hive_action: ptr
+    honey: float               // jars, to 6
+    fish: ptr                  // *Model, the jumping fish
+    fish_clock: float
+    fish_t: float              // 0..1 through a jump, or more when done
+    fish_x: float
+    fish_z: float
+    fish_turn: float
+    scarecrow: ptr             // *VoxModel
+    clock: float
+    // this frame's news
+    egg_found: bool            // an egg picked up
+    crows_in: bool             // a flock came down
+    crows_off: bool            // a flock was scared off
+    scared_away: bool          // the scarecrow turned one away
+    jumped: bool               // a fish jumped
+}
+
+cow_name(i: int) -> string {
+    match i {
+        0 -> { return "Daisy" }
+        1 -> { return "Clover" }
+        2 -> { return "Mabel" }
+        3 -> { return "Rosie" }
+        _ -> { return "Bella" }
+    }
+}
+
+const DOG_NAME = "Biscuit"
+
+// ── Making it ──────────────────────────────────────────────────────────
+
+life(e: *Engine, u: *Usables, farmer: *Pusher) -> *Life {
+    w = heap.new(Life)
+    hens(e, w, farmer)
+    cows(e, w, u)
+    dog(e, w, u)
+    sheep(e, w)
+    ducks(e, w)
+    horses(e, w)
+    cat(e)
+    crows(e, w)
+    wildlife(e, w)
+    hives(e, w, u)
+    scarecrow(e, w)
+    w.crow_state = 0
+    w.crow_clock = 40.0 + rnd() * 40.0
+    // AMBERWICK_CROWS=1: a flock already overhead, coming down at once
+    if core.env_int("AMBERWICK_CROWS", 0) != 0 {
+        w.crow_clock = 0.0
+        k = 0
+        while k < CROWS {
+            creatures.set_position(w.crows as *Flock, k, core.vec3(70.0 + rnd() * 10.0, 25.0 + rnd() * 5.0, 50.0 + rnd() * 10.0))
+            k = k + 1
+        }
+        k = 0
+        while k < CIRCLERS {
+            creatures.set_position(w.circlers as *Flock, k, core.vec3(70.0 + rnd() * 10.0, 20.0, 50.0 + rnd() * 10.0))
+            k = k + 1
+        }
+    }
+    w.crow_field = 0 - 1
+    w.fish_clock = 4.0
+    w.fish_t = 2.0
+    return w
+}
+
+hens(e: *Engine, w: *Life, farmer: *Pusher) {
+    body_mesh = core.mesh_create()
+    blk(body_mesh, 0.0, 0.22, 0.0, 0.26, 0.24, 0.34)
+    blk(body_mesh, 0.0, 0.3, 0.0 - 0.2, 0.18, 0.2, 0.1)
+    hull = shape(e, body_mesh, 0xf2ece0)
+    head_mesh = core.mesh_create()
+    blk(head_mesh, 0.0, 0.08, 0.06, 0.13, 0.14, 0.13)
+    blk(head_mesh, 0.0, 0.17, 0.06, 0.04, 0.06, 0.1)
+    head = shape(e, head_mesh, 0xf2ece0)
+    comb = one_box(e, 0.0, 0.17, 0.08, 0.035, 0.06, 0.1, 0xc83a2a)
+    beak = one_box(e, 0.0, 0.08, 0.15, 0.05, 0.04, 0.06, 0xe0a030)
+    legs = one_box(e, 0.0, 0.0 - 0.05, 0.0, 0.12, 0.12, 0.03, 0xd8a040)
+    w.hens = creatures.herd(hull, HENS) {
+        seed(5)
+        around(COOP_X + 6.0, 0.0, COOP_Z - 6.0, 6.0)
+        speed(1.2, 0.0)
+        body(0.25)
+        separate(0.8, 1.5)
+        cohere(4.0, 0.3)
+        rest(0.5, 1.0, 4.0)
+        bounds(0.0 - 30.0, 0.0, 0.0 - 4.0, 4.0, 0.0, 26.0)
+        ground(height_at, null)
+        flee_pusher(farmer, 3.5, 3.0)
+        fright(3.0)
+        waddle(0.18)
+        bob(0.03)
+        part(head, 0.0, 0.32, 0.16, creatures.NOD)
+        part(comb, 0.0, 0.32, 0.16, creatures.NOD)
+        part(beak, 0.0, 0.32, 0.16, creatures.NOD)
+        part(legs, 0.0, 0.06, 0.0, creatures.STILL)
+        vary(0.12, 0.12)
+    }
+    creatures.obstacle(w.hens as *Flock, 0.0 - 18.0, 0.0, 0.0 - 12.0, 7.0)
+    creatures.obstacle(w.hens as *Flock, 14.0, 0.0, 0.0 - 11.0, 8.0)
+    creatures.obstacle(w.hens as *Flock, 0.0 - 27.0, 0.0, 6.0, 3.0)
+    creatures.obstacle(w.hens as *Flock, 3.0, 0.0, 5.0, 2.5)
+    // the eggs: little pale boxes in the straw
+    em = core.mesh_create()
+    blk(em, 0.0, 0.0, 0.0, 0.07, 0.09, 0.07)
+    eggs = shape(e, em, 0xf8f0dc)
+    core.model_set_emissive(eggs, 1.0, 0.9, 0.6, 0.25)
+    _i = core.model_enable_instancing(eggs, EGGS)
+    k = 0
+    while k < EGGS {
+        core.model_set_instance_transform(eggs, k, core.vec3(0.0, 0.0 - 50.0, 0.0), core.vec3(1.0, 1.0, 1.0), core.quat_from_euler(0.0, 0.0, 0.0))
+        k = k + 1
+    }
+    w.eggs = eggs as ptr
+    w.egg_at = calloc(EGGS * 3, 8)
+    w.egg_clock = 12.0
+}
+
+cows(e: *Engine, w: *Life, u: *Usables) {
+    body_mesh = core.mesh_create()
+    blk(body_mesh, 0.0, 0.95, 0.0, 0.9, 0.85, 1.9)
+    blk(body_mesh, 0.0, 0.62, 0.25, 0.5, 0.18, 0.4)
+    hull = shape(e, body_mesh, 0xf0ebe2)
+    patch_mesh = core.mesh_create()
+    blk(patch_mesh, 0.46, 1.05, 0.2, 0.02, 0.5, 0.7)
+    blk(patch_mesh, 0.0 - 0.46, 0.95, 0.0 - 0.4, 0.02, 0.45, 0.6)
+    blk(patch_mesh, 0.0, 1.385, 0.0 - 0.2, 0.6, 0.02, 0.7)
+    patches = shape(e, patch_mesh, 0x2a2622)
+    head_mesh = core.mesh_create()
+    blk(head_mesh, 0.0, 0.0, 0.25, 0.42, 0.42, 0.55)
+    blk(head_mesh, 0.0, 0.0 - 0.1, 0.55, 0.36, 0.26, 0.12)
+    blk(head_mesh, 0.0, 0.25, 0.1, 0.7, 0.06, 0.06)
+    head = shape(e, head_mesh, 0x2a2622)
+    leg_a = one_box(e, 0.0, 0.0 - 0.27, 0.0, 0.15, 0.6, 0.15, 0x2a2622)
+    leg_b = one_box(e, 0.0, 0.0 - 0.27, 0.0, 0.15, 0.6, 0.15, 0x2a2622)
+    leg_c = one_box(e, 0.0, 0.0 - 0.27, 0.0, 0.15, 0.6, 0.15, 0x2a2622)
+    leg_d = one_box(e, 0.0, 0.0 - 0.27, 0.0, 0.15, 0.6, 0.15, 0x2a2622)
+    tail = one_box(e, 0.0, 0.0 - 0.3, 0.0, 0.06, 0.6, 0.06, 0x2a2622)
+    w.cows = creatures.herd(hull, COWS) {
+        seed(9)
+        around(0.0 - 18.0, 0.0, 79.0, 9.0)
+        speed(0.7, 0.0)
+        body(1.0)
+        separate(3.0, 1.5)
+        cohere(12.0, 0.2)
+        rest(0.4, 4.0, 14.0)
+        bounds(0.0 - 34.0, 0.0, 64.0, 0.0 - 2.0, 0.0, 94.0)
+        bounds_margin(2.0, 2.0)
+        ground(height_at, null)
+        stride(1.2, 0.4)
+        bob(0.02)
+        part(patches, 0.0, 0.0, 0.0, creatures.STILL)
+        part(head, 0.0, 1.15, 0.95, creatures.NOD) { part_amount(0.6) }
+        part(leg_a, 0.3, 0.6, 0.7, creatures.STRIDE_A)
+        part(leg_b, 0.0 - 0.3, 0.6, 0.0 - 0.7, creatures.STRIDE_A)
+        part(leg_c, 0.0 - 0.3, 0.6, 0.7, creatures.STRIDE_B)
+        part(leg_d, 0.3, 0.6, 0.0 - 0.7, creatures.STRIDE_B)
+        part(tail, 0.0, 1.3, 0.0 - 0.97, creatures.SWAY)
+        vary(0.06, 0.08)
+    }
+    w.cow_objects = list.list_new()
+    w.cow_actions = list.list_new()
+    w.milked_day = calloc(COWS, 4)
+    k = 0
+    while k < COWS {
+        o = engine.object(e, cow_name(k), null)
+        p = creatures.position(w.cows as *Flock, k)
+        behaviour.object_set_position(o, p)
+        a = usable.action(u, o, "E", "Milk ${cow_name(k)}") {
+            action_at(core.vec3(0.0, 1.0, 0.0))
+            action_reach(3.2)
+            action_angle(1.0)
+            action_hold(0.8)
+        }
+        list.list_add_raw(w.cow_objects, o as ptr)
+        list.list_add_raw(w.cow_actions, a as ptr)
+        k = k + 1
+    }
+}
+
+dog(e: *Engine, w: *Life, u: *Usables) {
+    body_mesh = core.mesh_create()
+    blk(body_mesh, 0.0, 0.42, 0.0, 0.3, 0.3, 0.75)
+    blk(body_mesh, 0.0, 0.35, 0.1, 0.28, 0.08, 0.3)
+    hull = shape(e, body_mesh, 0xa8743c)
+    head_mesh = core.mesh_create()
+    blk(head_mesh, 0.0, 0.06, 0.12, 0.26, 0.26, 0.26)
+    blk(head_mesh, 0.0, 0.0, 0.3, 0.14, 0.12, 0.16)
+    blk(head_mesh, 0.1, 0.2, 0.08, 0.06, 0.12, 0.06)
+    blk(head_mesh, 0.0 - 0.1, 0.2, 0.08, 0.06, 0.12, 0.06)
+    head = shape(e, head_mesh, 0x8a5a2c)
+    nose = one_box(e, 0.0, 0.03, 0.39, 0.06, 0.05, 0.03, 0x1a1410)
+    tail = one_box(e, 0.0, 0.14, 0.0 - 0.06, 0.06, 0.3, 0.06, 0xa8743c)
+    leg_a = one_box(e, 0.0, 0.0 - 0.14, 0.0, 0.08, 0.3, 0.08, 0x8a5a2c)
+    leg_b = one_box(e, 0.0, 0.0 - 0.14, 0.0, 0.08, 0.3, 0.08, 0x8a5a2c)
+    leg_c = one_box(e, 0.0, 0.0 - 0.14, 0.0, 0.08, 0.3, 0.08, 0x8a5a2c)
+    leg_d = one_box(e, 0.0, 0.0 - 0.14, 0.0, 0.08, 0.3, 0.08, 0x8a5a2c)
+    w.dog = creatures.herd(hull, 1) {
+        seed(21)
+        around(0.0 - 12.0, 0.0, 16.0, 0.5)
+        speed(5.5, 0.0)
+        force(14.0)
+        body(0.35)
+        ground(height_at, null)
+        stride(0.6, 0.6)
+        bob(0.03)
+        part(head, 0.0, 0.62, 0.42, creatures.NOD) { part_amount(0.25) }
+        part(nose, 0.0, 0.62, 0.42, creatures.NOD) { part_amount(0.25) }
+        part(tail, 0.0, 0.55, 0.0 - 0.38, creatures.WAG)
+        part(leg_a, 0.1, 0.3, 0.28, creatures.STRIDE_A)
+        part(leg_b, 0.0 - 0.1, 0.3, 0.0 - 0.28, creatures.STRIDE_A)
+        part(leg_c, 0.0 - 0.1, 0.3, 0.28, creatures.STRIDE_B)
+        part(leg_d, 0.1, 0.3, 0.0 - 0.28, creatures.STRIDE_B)
+        wag(0.5, 7.0)
+    }
+    o = engine.object(e, DOG_NAME, null)
+    w.dog_object = o as ptr
+    w.dog_action = usable.action(u, o, "E", "Pet ${DOG_NAME}") {
+        action_at(core.vec3(0.0, 0.5, 0.0))
+        action_reach(2.6)
+        action_angle(1.0)
+    } as ptr
+}
+
+sheep(e: *Engine, w: *Life) {
+    fleece_mesh = core.mesh_create()
+    blk(fleece_mesh, 0.0, 0.62, 0.0, 0.7, 0.6, 1.0)
+    blk(fleece_mesh, 0.0, 0.85, 0.05, 0.55, 0.2, 0.8)
+    fleece = shape(e, fleece_mesh, 0xe6e0d0)
+    face_mesh = core.mesh_create()
+    blk(face_mesh, 0.0, 0.0, 0.12, 0.24, 0.28, 0.3)
+    face = shape(e, face_mesh, 0x3a322a)
+    leg_a = one_box(e, 0.0, 0.0 - 0.2, 0.0, 0.09, 0.4, 0.09, 0x3a322a)
+    leg_b = one_box(e, 0.0, 0.0 - 0.2, 0.0, 0.09, 0.4, 0.09, 0x3a322a)
+    leg_c = one_box(e, 0.0, 0.0 - 0.2, 0.0, 0.09, 0.4, 0.09, 0x3a322a)
+    leg_d = one_box(e, 0.0, 0.0 - 0.2, 0.0, 0.09, 0.4, 0.09, 0x3a322a)
+    w.sheep = creatures.herd(fleece, 24) {
+        seed(3)
+        around(0.0 - 160.0, 0.0, 30.0, 14.0)
+        speed(1.0, 0.0)
+        body(0.6)
+        separate(1.6, 2.0)
+        cohere(10.0, 0.4)
+        align(3.0, 0.3)
+        rest(0.3, 2.0, 8.0)
+        bounds(0.0 - 200.0, 0.0, 0.0, 0.0 - 120.0, 0.0, 70.0)
+        ground(height_at, null)
+        fright(2.6)
+        stride(0.8, 0.5)
+        bob(0.04)
+        part(face, 0.0, 0.78, 0.5, creatures.NOD)
+        part(leg_a, 0.2, 0.4, 0.33, creatures.STRIDE_A)
+        part(leg_b, 0.0 - 0.2, 0.4, 0.0 - 0.33, creatures.STRIDE_A)
+        part(leg_c, 0.0 - 0.2, 0.4, 0.33, creatures.STRIDE_B)
+        part(leg_d, 0.2, 0.4, 0.0 - 0.33, creatures.STRIDE_B)
+        vary(0.1, 0.08)
+    }
+}
+
+ducks(e: *Engine, w: *Life) {
+    body_mesh = core.mesh_create()
+    blk(body_mesh, 0.0, 0.06, 0.0, 0.2, 0.14, 0.34)
+    blk(body_mesh, 0.0, 0.1, 0.0 - 0.18, 0.12, 0.1, 0.08)
+    hull = shape(e, body_mesh, 0x8a7a5a)
+    head_mesh = core.mesh_create()
+    blk(head_mesh, 0.0, 0.0, 0.03, 0.12, 0.12, 0.13)
+    head = shape(e, head_mesh, 0x2a6a3a)
+    bill = one_box(e, 0.0, 0.0 - 0.02, 0.13, 0.07, 0.03, 0.08, 0xe0a030)
+    w.ducks = creatures.herd(hull, 7) {
+        seed(13)
+        around(land.POND_X + 6.0, 0.0, land.POND_Z, 5.0)
+        speed(0.6, 0.0)
+        body(0.25)
+        separate(1.2, 1.5)
+        cohere(6.0, 0.6)
+        align(3.0, 0.5)
+        rest(0.3, 2.0, 6.0)
+        bounds(land.POND_X - 15.0, 0.0, land.POND_Z - 15.0, land.POND_X + 15.0, 0.0, land.POND_Z + 15.0)
+        ground(water_at, null)
+        follow_slope(false)
+        waddle(0.08)
+        part(head, 0.0, 0.18, 0.15, creatures.NOD) { part_amount(0.2) }
+        part(bill, 0.0, 0.18, 0.15, creatures.NOD) { part_amount(0.2) }
+    }
+}
+
+horses(e: *Engine, w: *Life) {
+    // their paddock, north-east of the barley
+    _p = vox.model(e, "Paddock") {
+        jitter(0.08)
+        k = 0
+        while k <= 12 {
+            t = (k as float) / 12.0
+            x = 56.0 + t * 30.0
+            box(x, land.ground_at(x, 0.0 - 84.0) - 0.1, 0.0 - 84.0, 0.16, 1.4, 0.16, 0x6b4a2c)
+            box(x, land.ground_at(x, 0.0 - 56.0) - 0.1, 0.0 - 56.0, 0.16, 1.4, 0.16, 0x6b4a2c)
+            z = 0.0 - 84.0 + t * 28.0
+            box(56.0, land.ground_at(56.0, z) - 0.1, z, 0.16, 1.4, 0.16, 0x6b4a2c)
+            box(86.0, land.ground_at(86.0, z) - 0.1, z, 0.16, 1.4, 0.16, 0x6b4a2c)
+            k = k + 1
+        }
+        box(71.0, land.ground_at(71.0, 0.0 - 84.0) + 0.9, 0.0 - 84.0, 30.0, 0.1, 0.1, 0x7a5a3a)
+        box(71.0, land.ground_at(71.0, 0.0 - 56.0) + 0.9, 0.0 - 56.0, 30.0, 0.1, 0.1, 0x7a5a3a)
+        box(56.0, land.ground_at(56.0, 0.0 - 70.0) + 0.9, 0.0 - 70.0, 0.1, 0.1, 28.0, 0x7a5a3a)
+        box(86.0, land.ground_at(86.0, 0.0 - 70.0) + 0.9, 0.0 - 70.0, 0.1, 0.1, 28.0, 0x7a5a3a)
+    }
+    body_mesh = core.mesh_create()
+    blk(body_mesh, 0.0, 1.25, 0.0, 0.62, 0.7, 1.7)
+    blk(body_mesh, 0.0, 1.55, 0.75, 0.36, 0.7, 0.36)
+    hull = shape(e, body_mesh, 0x7a4a2a)
+    head_mesh = core.mesh_create()
+    blk(head_mesh, 0.0, 0.0, 0.28, 0.3, 0.32, 0.62)
+    blk(head_mesh, 0.0, 0.18, 0.0 - 0.05, 0.08, 0.4, 0.3)
+    head = shape(e, head_mesh, 0x6a3c20)
+    leg_a = one_box(e, 0.0, 0.0 - 0.45, 0.0, 0.13, 0.9, 0.13, 0x3a2414)
+    leg_b = one_box(e, 0.0, 0.0 - 0.45, 0.0, 0.13, 0.9, 0.13, 0x3a2414)
+    leg_c = one_box(e, 0.0, 0.0 - 0.45, 0.0, 0.13, 0.9, 0.13, 0x3a2414)
+    leg_d = one_box(e, 0.0, 0.0 - 0.45, 0.0, 0.13, 0.9, 0.13, 0x3a2414)
+    tail = one_box(e, 0.0, 0.0 - 0.35, 0.0, 0.1, 0.7, 0.1, 0x2a1a10)
+    w.horses = creatures.herd(hull, 4) {
+        seed(17)
+        around(71.0, 0.0, 0.0 - 70.0, 6.0)
+        speed(1.6, 0.0)
+        body(1.0)
+        separate(3.0, 1.5)
+        cohere(10.0, 0.3)
+        rest(0.3, 3.0, 10.0)
+        bounds(58.0, 0.0, 0.0 - 82.0, 84.0, 0.0, 0.0 - 58.0)
+        ground(height_at, null)
+        stride(1.5, 0.45)
+        bob(0.03)
+        part(head, 0.0, 1.85, 0.95, creatures.NOD) { part_amount(0.7) }
+        part(leg_a, 0.22, 0.9, 0.65, creatures.STRIDE_A)
+        part(leg_b, 0.0 - 0.22, 0.9, 0.0 - 0.65, creatures.STRIDE_A)
+        part(leg_c, 0.0 - 0.22, 0.9, 0.65, creatures.STRIDE_B)
+        part(leg_d, 0.22, 0.9, 0.0 - 0.65, creatures.STRIDE_B)
+        part(tail, 0.0, 1.5, 0.0 - 0.88, creatures.SWAY)
+        vary(0.06, 0.25)
+    }
+}
+
+// The cat, asleep in a curl on a bale by the barn.
+cat(e: *Engine) {
+    x = 6.5
+    z = 0.0 - 4.2
+    y = land.ground_at(x, z) + 1.05
+    _c = vox.model(e, "Cat") {
+        jitter(0.05)
+        box_turned(x, y, z, 0.42, 0.16, 0.3, 0x5a5048, 0.5)
+        box_turned(x + 0.18, y + 0.02, z + 0.1, 0.16, 0.14, 0.15, 0x5a5048, 0.5)
+        box_turned(x + 0.22, y + 0.15, z + 0.12, 0.04, 0.06, 0.04, 0x5a5048, 0.5)
+        box_turned(x + 0.15, y + 0.15, z + 0.16, 0.04, 0.06, 0.04, 0x5a5048, 0.5)
+        box_turned(x - 0.1, y, z + 0.16, 0.3, 0.06, 0.06, 0x4a4038, 0.2)
+    }
+}
+
+crows(e: *Engine, w: *Life) {
+    body_mesh = core.mesh_create()
+    blk(body_mesh, 0.0, 0.0, 0.0, 0.16, 0.14, 0.36)
+    blk(body_mesh, 0.0, 0.04, 0.2, 0.11, 0.11, 0.12)
+    blk(body_mesh, 0.0, 0.03, 0.29, 0.04, 0.04, 0.08)
+    hull = shape(e, body_mesh, 0x1a1a1e)
+    left = one_box(e, 0.22, 0.0, 0.0, 0.42, 0.03, 0.2, 0x202024)
+    right = one_box(e, 0.0 - 0.22, 0.0, 0.0, 0.42, 0.03, 0.2, 0x202024)
+    w.crows = creatures.flock(hull, CROWS) {
+        seed(31)
+        around(300.0, 60.0, 0.0 - 300.0, 20.0)
+        speed(7.0, 2.5)
+        wander(0.6)
+        separate(1.5, 2.0)
+        align(4.0, 0.8)
+        cohere(6.0, 0.6)
+        ground(height_at, null)
+        altitude(25.0, 40.0)
+        part(left, 0.08, 0.0, 0.0, creatures.FLAP_LEFT)
+        part(right, 0.0 - 0.08, 0.0, 0.0, creatures.FLAP_RIGHT)
+        flap(0.9, 5.5)
+        glide(0.5)
+        bank(0.4, 0.8)
+        vary(0.1, 0.1)
+    }
+    left2 = one_box(e, 0.22, 0.0, 0.0, 0.42, 0.03, 0.2, 0x202024)
+    right2 = one_box(e, 0.0 - 0.22, 0.0, 0.0, 0.42, 0.03, 0.2, 0x202024)
+    hull2 = shape(e, body_mesh, 0x1a1a1e)
+    w.circlers = creatures.flock(hull2, CIRCLERS) {
+        seed(37)
+        around(300.0, 60.0, 0.0 - 300.0, 10.0)
+        speed(6.0, 3.0)
+        wander(1.0)
+        separate(3.0, 1.5)
+        ground(height_at, null)
+        altitude(12.0, 18.0)
+        part(left2, 0.08, 0.0, 0.0, creatures.FLAP_LEFT)
+        part(right2, 0.0 - 0.08, 0.0, 0.0, creatures.FLAP_RIGHT)
+        flap(0.7, 3.0)
+        glide(0.8)
+        bank(0.5, 0.9)
+    }
+}
+
+wildlife(e: *Engine, w: *Life) {
+    // butterflies over the home field's edge and the flowers
+    bm = core.mesh_create()
+    blk(bm, 0.0, 0.0, 0.0, 0.03, 0.03, 0.1)
+    bbody = shape(e, bm, 0x2a2018)
+    bl = one_box(e, 0.06, 0.0, 0.0, 0.12, 0.01, 0.1, 0xf0c040)
+    br = one_box(e, 0.0 - 0.06, 0.0, 0.0, 0.12, 0.01, 0.1, 0xf0c040)
+    w.butterflies = creatures.flock(bbody, 30) {
+        seed(41)
+        around(40.0, 1.0, 4.0, 10.0)
+        speed(1.6, 0.6)
+        wander(1.4, 1.0, 0.8, 3.0)
+        separate(0.5, 1.0)
+        ground(height_at, null)
+        altitude(0.4, 1.8)
+        bounds(20.0, 0.0, 0.0 - 4.0, 100.0, 6.0, 64.0)
+        part(bl, 0.0, 0.0, 0.0, creatures.FLAP_LEFT)
+        part(br, 0.0, 0.0, 0.0, creatures.FLAP_RIGHT)
+        flap(1.1, 9.0)
+        vary(0.2, 0.3)
+        tint(1.0, 1.0, 1.0)
+    }
+    // rabbits at the field edges, bolting from the farmer's camera
+    rm = core.mesh_create()
+    blk(rm, 0.0, 0.14, 0.0, 0.18, 0.18, 0.3)
+    blk(rm, 0.0, 0.24, 0.15, 0.13, 0.13, 0.14)
+    blk(rm, 0.04, 0.38, 0.13, 0.04, 0.16, 0.03)
+    blk(rm, 0.0 - 0.04, 0.38, 0.13, 0.04, 0.16, 0.03)
+    rabbit = shape(e, rm, 0x8a6a4a)
+    scut = one_box(e, 0.0, 0.0, 0.0, 0.08, 0.08, 0.06, 0xf0ece4)
+    w.rabbits = creatures.herd(rabbit, 14) {
+        seed(11)
+        around(30.0, 0.0, 66.0, 14.0)
+        speed(1.0, 0.0)
+        body(0.2)
+        separate(1.0, 1.0)
+        rest(0.6, 1.0, 4.0)
+        bounds(0.0 - 40.0, 0.0, 58.0, 110.0, 0.0, 72.0)
+        ground(height_at, null)
+        flee_camera(engine.engine_camera(e), 12.0, 4.0)
+        fright(4.0)
+        stride(0.6)
+        bob(0.14)
+        part(scut, 0.0, 0.18, 0.0 - 0.17, creatures.STILL)
+    }
+    // a flock of small birds crossing the valley high up
+    pm = core.mesh_create()
+    blk(pm, 0.0, 0.0, 0.0, 0.08, 0.07, 0.2)
+    pbody = shape(e, pm, 0x5a4a3a)
+    pl = one_box(e, 0.12, 0.0, 0.0, 0.22, 0.02, 0.1, 0x4a3a2a)
+    pr = one_box(e, 0.0 - 0.12, 0.0, 0.0, 0.22, 0.02, 0.1, 0x4a3a2a)
+    w.birds = creatures.flock(pbody, 40) {
+        seed(7)
+        around(0.0, 40.0, 0.0, 25.0)
+        speed(9.0, 4.0)
+        wander(0.5)
+        separate(1.8, 2.0)
+        align(5.0, 1.2)
+        cohere(8.0, 0.8)
+        bounds(0.0 - 250.0, 0.0, 0.0 - 250.0, 250.0, 90.0, 250.0)
+        bounds_margin(30.0)
+        ground(height_at, null)
+        altitude(25.0, 45.0)
+        part(pl, 0.05, 0.0, 0.0, creatures.FLAP_LEFT)
+        part(pr, 0.0 - 0.05, 0.0, 0.0, creatures.FLAP_RIGHT)
+        flap(0.9, 7.0)
+        glide(0.5)
+        bank(0.4, 0.8)
+    }
+    // a fish to jump from the pond
+    fm = core.mesh_create()
+    blk(fm, 0.0, 0.0, 0.0, 0.08, 0.14, 0.42)
+    blk(fm, 0.0, 0.0, 0.0 - 0.25, 0.03, 0.16, 0.1)
+    w.fish = shape(e, fm, 0x8a8a70) as ptr
+    core.model_set_position(w.fish as *Model, 0.0, 0.0 - 50.0, 0.0)
+}
+
+hives(e: *Engine, w: *Life, u: *Usables) {
+    m = vox.model(e, "Beehives") {
+        jitter(0.06)
+        k = 0
+        while k < 3 {
+            x = HIVE_X - 2.0 + (k as float) * 2.0
+            y = land.ground_at(x, HIVE_Z)
+            box(x, y, HIVE_Z, 0.9, 0.3, 0.9, 0x6a4a30)
+            cyl(x, y + 0.3, HIVE_Z, 0.42, 0.35, 0xd8b060)
+            cyl(x, y + 0.65, HIVE_Z, 0.36, 0.25, 0xc8a050)
+            cyl(x, y + 0.9, HIVE_Z, 0.26, 0.18, 0xb89040)
+            box(x, y + 0.36, HIVE_Z + 0.38, 0.14, 0.06, 0.06, 0x2a1a10)
+            k = k + 1
+        }
+    }
+    w.hives = m as ptr
+    show_hives(w, false)
+    o = engine.object(e, "Beehives", null)
+    behaviour.object_set_position(o, core.vec3(HIVE_X, land.ground_at(HIVE_X, HIVE_Z), HIVE_Z))
+    w.hive_action = usable.action(u, o, "E", "Take the honey") {
+        action_at(core.vec3(0.0, 0.7, 0.0))
+        action_reach(3.5)
+        action_angle(1.2)
+        action_enabled(false)
+    } as ptr
+    bm = core.mesh_create()
+    blk(bm, 0.0, 0.0, 0.0, 0.03, 0.03, 0.05)
+    bee = shape(e, bm, 0xe0b020)
+    core.model_set_emissive(bee, 1.0, 0.75, 0.0, 0.2)
+    w.bees = creatures.flock(bee, 40) {
+        seed(43)
+        around(0.0, 0.0 - 60.0, 0.0, 1.0)
+        speed(3.0, 1.2)
+        wander(1.5, 0.6, 0.5, 6.0)
+        separate(0.2, 0.5)
+        ground(height_at, null)
+        altitude(0.5, 2.6)
+        bounds(HIVE_X - 6.0, 0.0, HIVE_Z - 22.0, HIVE_X + 26.0, 6.0, HIVE_Z + 12.0)
+    }
+}
+
+show_hives(w: *Life, on: bool) { show(w.hives as *VoxModel, on) }
+
+show(m: *VoxModel, on: bool) {
+    if m == null { return }
+    if m.cubes != null { (m.cubes as *Model).visible = on }
+    if m.cyls != null { (m.cyls as *Model).visible = on }
+}
+
+// The scarecrow, in the home field by its gate: a post, a cross-bar, a
+// straw-stuffed shirt and a hat.
+scarecrow(e: *Engine, w: *Life) {
+    x = 40.0
+    z = 18.0
+    y = land.ground_at(x, z)
+    w.scarecrow = vox.model(e, "Scarecrow") {
+        jitter(0.06)
+        box(x, y, z, 0.14, 2.6, 0.14, 0x6b4a2c)
+        box(x, y + 1.8, z, 1.9, 0.12, 0.12, 0x6b4a2c)
+        box(x, y + 1.3, z, 0.7, 0.75, 0.36, 0x4a6a9a)
+        box(x - 0.7, y + 1.72, z, 0.5, 0.24, 0.3, 0x4a6a9a)
+        box(x + 0.7, y + 1.72, z, 0.5, 0.24, 0.3, 0x4a6a9a)
+        box(x - 1.0, y + 1.6, z, 0.12, 0.2, 0.12, 0xd8b860)
+        box(x + 1.0, y + 1.6, z, 0.12, 0.2, 0.12, 0xd8b860)
+        box(x, y + 2.05, z, 0.42, 0.42, 0.4, 0xe0c890)
+        box(x, y + 2.44, z, 0.8, 0.06, 0.8, 0xc8a050)
+        box(x, y + 2.5, z, 0.44, 0.24, 0.44, 0xc8a050)
+        box(x, y + 0.95, z, 0.6, 0.3, 0.3, 0x5a4a3a)
+    } as ptr
+    show(w.scarecrow as *VoxModel, false)
+}
+
+// ── A frame ────────────────────────────────────────────────────────────
+
+// The world's creatures a frame on. `feet` where the farmer stands, `moving`
+// whether he walks; `machine` where a machine is (or far away); `fields`
+// the crops (the crows eat them); `wk` the pond's wakes.
+update(w: *Life, delta: float, feet: Vec3, moving: bool, machine: Vec3, fields: ptr, l: *Ledger, wk: ptr, owns_hives: bool,
+       owns_scarecrow: bool, raining: bool) {
+    w.egg_found = false
+    w.crows_in = false
+    w.crows_off = false
+    w.scared_away = false
+    w.jumped = false
+    show(w.scarecrow as *VoxModel, owns_scarecrow)
+    w.clock = w.clock + delta
+    // eggs: laid now and then by a resting hen, taken by walking over
+    w.egg_clock = w.egg_clock - delta
+    if w.egg_clock <= 0.0 {
+        w.egg_clock = 30.0 + rnd() * 30.0
+        lay(w)
+    }
+    at = w.egg_at as float[]
+    k = 0
+    while k < EGGS {
+        if at[k * 3 + 2] > 0.0 {
+            dx = at[k * 3] - feet.x
+            dz = at[k * 3 + 1] - feet.z
+            if dx * dx + dz * dz < 1.1 {
+                at[k * 3 + 2] = 0.0
+                core.model_set_instance_transform(w.eggs as *Model, k, core.vec3(0.0, 0.0 - 50.0, 0.0), core.vec3(1.0, 1.0, 1.0), core.quat_from_euler(0.0, 0.0, 0.0))
+                rules.add_good(l, rules.EGG, 1)
+                w.egg_found = true
+            } else {
+                // a soft twinkle: the egg breathes in size
+                s = 1.0 + 0.12 * sin(w.clock * 4.0 + (k as float))
+                core.model_set_instance_transform(w.eggs as *Model, k, core.vec3(at[k * 3], land.ground_at(at[k * 3], at[k * 3 + 1]) + 0.045, at[k * 3 + 1]),
+                                                  core.vec3(s, s, s), core.quat_from_euler(0.0, (k as float), 0.0))
+            }
+        }
+        k = k + 1
+    }
+    // the cows' handles follow them
+    k = 0
+    while k < COWS {
+        o = list.list_get_raw(w.cow_objects, k) as *GameObject
+        behaviour.object_set_position(o, creatures.position(w.cows as *Flock, k))
+        a = list.list_get_raw(w.cow_actions, k)
+        usable.action_enabled(a, (w.milked_day as int[])[k] != l.day)
+        k = k + 1
+    }
+    if core.env_int("AMBERWICK_LIFE_LOG", 0) != 0 && ((w.clock * 0.5) as int) != (((w.clock - delta) * 0.5) as int) {
+        c0 = creatures.position(w.cows as *Flock, 0)
+        h0 = creatures.position(w.horses as *Flock, 0)
+        d0 = creatures.position(w.dog as *Flock, 0)
+        k0 = creatures.position(w.crows as *Flock, 0)
+        println("life t=${w.clock} cow ${c0.x},${c0.y},${c0.z} horse ${h0.x},${h0.z} dog ${d0.x},${d0.z} crow ${k0.x},${k0.y},${k0.z} crows ${w.crow_state}")
+    }
+    dog_step(w, delta, feet, moving)
+    crow_step(w, delta, feet, machine, fields, l, owns_scarecrow)
+    fish_step(w, delta, wk)
+    // honey: up to six jars, faster while the sunflowers stand, slower in rain
+    if owns_hives {
+        show_hives(w, true)
+        rate = 1.0 / 90.0
+        if raining { rate = rate * 0.4 }
+        w.honey = w.honey + delta * rate
+        if w.honey > 6.0 { w.honey = 6.0 }
+        usable.action_enabled(w.hive_action, w.honey >= 1.0)
+        bees = w.bees as *Flock
+        creatures.seek(bees, HIVE_X + 10.0 + 8.0 * sin(w.clock * 0.2), 1.2, HIVE_Z - 8.0 + 6.0 * cos(w.clock * 0.13), 0.4)
+    }
+    creatures.advance(delta)
+}
+
+// An egg laid where a hen is.
+lay(w: *Life) {
+    at = w.egg_at as float[]
+    k = 0
+    while k < EGGS {
+        if at[k * 3 + 2] == 0.0 {
+            hen = (rnd() * (HENS as float)) as int
+            p = creatures.position(w.hens as *Flock, hen)
+            at[k * 3] = p.x
+            at[k * 3 + 1] = p.z
+            at[k * 3 + 2] = 1.0
+            return
+        }
+        k = k + 1
+    }
+}
+
+eggs_lying(w: *Life) -> int {
+    n = 0
+    at = w.egg_at as float[]
+    k = 0
+    while k < EGGS {
+        if at[k * 3 + 2] > 0.0 { n = n + 1 }
+        k = k + 1
+    }
+    return n
+}
+
+// The dog: at the farmer's heel when he walks, sitting when he stops,
+// napping when he stands a while.
+dog_step(w: *Life, delta: float, feet: Vec3, moving: bool) {
+    d = w.dog as *Flock
+    p = creatures.position(d, 0)
+    behaviour.object_set_position(w.dog_object as *GameObject, p)
+    if moving { w.dog_still = 0.0 } else { w.dog_still = w.dog_still + delta }
+    dx = feet.x - p.x
+    dz = feet.z - p.z
+    far = sqrt(dx * dx + dz * dz)
+    if far > 2.4 {
+        // a step behind and to the side of him
+        creatures.arrive(d, feet.x - dx / far * 1.6, feet.y, feet.z - dz / far * 1.6, 2.5, 1.5)
+    } else {
+        creatures.arrive_off(d)
+        creatures.set_velocity(d, 0, core.vec3(0.0, 0.0, 0.0))
+    }
+    if w.dog_wag > 0.0 {
+        w.dog_wag = w.dog_wag - delta
+        creatures.wag(d, 0.9, 12.0)
+    } else if w.dog_still > 20.0 {
+        creatures.wag(d, 0.05, 1.0)
+    } else {
+        creatures.wag(d, 0.45, 6.0)
+    }
+}
+
+// Petted: he wags hard.
+pet(w: *Life) { w.dog_wag = 3.0 }
+
+dog_at(w: *Life) -> Vec3 { return creatures.position(w.dog as *Flock, 0) }
+
+// The crows: away, coming in to a field, down eating it, going.
+crow_step(w: *Life, delta: float, feet: Vec3, machine: Vec3, fields: ptr, l: *Ledger, scarecrow: bool) {
+    c = w.crows as *Flock
+    r = w.circlers as *Flock
+    w.crow_clock = w.crow_clock - delta
+    if w.crow_state == 0 {
+        if w.crow_clock <= 0.0 {
+            // a field of ours with crop standing, somewhere in it
+            j = pick_field(fields, l)
+            if j >= 0 {
+                f = list.list_get_raw(fields, j) as *Field
+                w.crow_field = j
+                w.crow_x = f.x0 + (f.x1 - f.x0) * (0.25 + rnd() * 0.5)
+                w.crow_z = f.z0 + (f.z1 - f.z0) * (0.25 + rnd() * 0.5)
+                w.crow_state = 1
+                creatures.seek(c, w.crow_x, 0.0, w.crow_z, 1.6)
+                creatures.altitude(c, 6.0, 14.0)
+                creatures.seek(r, w.crow_x, 0.0, w.crow_z, 1.0)
+                w.crow_clock = 60.0
+            } else {
+                w.crow_clock = 30.0
+            }
+        }
+        return
+    }
+    centre = crow_centre(c)
+    dx = centre.x - w.crow_x
+    dz = centre.z - w.crow_z
+    near = dx * dx + dz * dz
+    if w.crow_state == 1 {
+        if scarecrow && near < 60.0 * 60.0 {
+            crows_leave(w)
+            w.scared_away = true
+            return
+        }
+        if near < 8.0 * 8.0 {
+            // down into the crop
+            w.crow_state = 2
+            creatures.seek(c, w.crow_x, 0.0, w.crow_z, 0.3)
+            creatures.altitude(c, 0.15, 0.6)
+            creatures.speed(c, 2.0, 0.0)
+            creatures.wander(c, 1.2)
+            creatures.bounds(c, w.crow_x - 6.0, 0.0, w.crow_z - 6.0, w.crow_x + 6.0, 40.0, w.crow_z + 6.0)
+            creatures.seek(r, w.crow_x, 0.0, w.crow_z, 0.6)
+            creatures.altitude(r, 10.0, 16.0)
+            creatures.bounds(r, w.crow_x - 18.0, 0.0, w.crow_z - 18.0, w.crow_x + 18.0, 60.0, w.crow_z + 18.0)
+            w.crow_clock = 90.0
+            w.crows_in = true
+        }
+        return
+    }
+    if w.crow_state == 2 {
+        // eating: a clump or two a second near each crow
+        w.crow_bite = w.crow_bite - delta
+        if w.crow_bite <= 0.0 && w.crow_field >= 0 {
+            w.crow_bite = 0.6
+            eat(w, list.list_get_raw(fields, w.crow_field) as *Field)
+        }
+        fx = feet.x - w.crow_x
+        fz = feet.z - w.crow_z
+        mx = machine.x - w.crow_x
+        mz = machine.z - w.crow_z
+        if fx * fx + fz * fz < 10.0 * 10.0 || mx * mx + mz * mz < 16.0 * 16.0 || w.crow_clock <= 0.0 {
+            if w.crow_clock > 0.0 { w.crows_off = true }
+            crows_leave(w)
+        }
+        return
+    }
+    // going: once far enough, away
+    if w.crow_clock <= 0.0 || near > 250.0 * 250.0 {
+        w.crow_state = 0
+        w.crow_clock = 150.0 + rnd() * 120.0
+    }
+}
+
+crows_leave(w: *Life) {
+    c = w.crows as *Flock
+    r = w.circlers as *Flock
+    w.crow_state = 3
+    w.crow_clock = 30.0
+    away_x = 300.0
+    away_z = 0.0 - 300.0
+    if w.crow_x > 0.0 { away_x = 0.0 - 300.0 }
+    creatures.bounds(c, 0.0 - 900.0, 0.0, 0.0 - 900.0, 900.0, 200.0, 900.0)
+    creatures.bounds(r, 0.0 - 900.0, 0.0, 0.0 - 900.0, 900.0, 200.0, 900.0)
+    creatures.speed(c, 9.0, 4.0)
+    creatures.altitude(c, 25.0, 40.0)
+    creatures.altitude(r, 25.0, 40.0)
+    creatures.seek(c, away_x, 0.0, away_z, 2.0)
+    creatures.seek(r, away_x, 0.0, away_z, 2.0)
+}
+
+crow_centre(c: *Flock) -> Vec3 {
+    sx = 0.0
+    sz = 0.0
+    k = 0
+    while k < CROWS {
+        p = creatures.position(c, k)
+        sx = sx + p.x
+        sz = sz + p.z
+        k = k + 1
+    }
+    return core.vec3(sx / (CROWS as float), 0.0, sz / (CROWS as float))
+}
+
+// An owned field with crop standing, at random; -1 for none.
+pick_field(fields: ptr, l: *Ledger) -> int {
+    n = list.list_size(fields)
+    if n == 0 { return 0 - 1 }
+    tries = 0
+    while tries < 8 {
+        j = (rnd() * (n as float)) as int
+        f = list.list_get_raw(fields, j) as *Field
+        if rules.field_owned(l, f.index) && f.crop != rules.PUMPKIN { return j }
+        tries = tries + 1
+    }
+    return 0 - 1
+}
+
+// The crows at a field: a few clumps under them cut to stubble, no grain.
+eat(w: *Life, f: *Field) {
+    c = w.crows as *Flock
+    k = 0
+    while k < 3 {
+        p = creatures.position(c, (rnd() * (CROWS as float)) as int)
+        // the nearest standing clump in a small search round the bird
+        best = 0 - 1
+        best_d = 0.8
+        i = 0
+        while i < f.count {
+            dx = crops.foot_x(f, i) - p.x
+            dz = crops.foot_z(f, i) - p.z
+            if dx > 0.0 - 1.0 && dx < 1.0 && dz > 0.0 - 1.0 && dz < 1.0 {
+                d = dx * dx + dz * dz
+                if d < best_d && crops.standing(f, i) {
+                    best = i
+                    best_d = d
+                }
+            }
+            i = i + 1
+        }
+        if best >= 0 { crops.set_clump(f, best, crops.ripeness(f, best), 0.35, 0.0) }
+        k = k + 1
+    }
+}
+
+crows_down(w: *Life) -> bool { return w.crow_state == 2 }
+crows_at(w: *Life) -> Vec3 { return core.vec3(w.crow_x, 0.0, w.crow_z) }
+
+// A fish now and then out of the pond and back in, with rings.
+fish_step(w: *Life, delta: float, wk: ptr) {
+    fish = w.fish as *Model
+    if w.fish_t < 1.0 {
+        w.fish_t = w.fish_t + delta / 0.7
+        t = w.fish_t
+        if t >= 1.0 {
+            core.model_set_position(fish, 0.0, 0.0 - 50.0, 0.0)
+            if wk != null { wakes.wakes_splash(wk as *Wakes, w.fish_x + cos(w.fish_turn) * 0.6, w.fish_z + sin(w.fish_turn) * 0.6, 0.25, 4.0) }
+            return
+        }
+        x = w.fish_x + cos(w.fish_turn) * (t - 0.5) * 1.2
+        z = w.fish_z + sin(w.fish_turn) * (t - 0.5) * 1.2
+        y = land.WATER_Y + 4.0 * 0.45 * t * (1.0 - t)
+        core.model_set_position(fish, x, y, z)
+        core.model_set_rotation(fish, core.quat_from_euler((t - 0.5) * 2.2, 1.5708 - w.fish_turn, 0.0))
+        return
+    }
+    w.fish_clock = w.fish_clock - delta
+    if w.fish_clock <= 0.0 {
+        w.fish_clock = 6.0 + rnd() * 8.0
+        a = rnd() * 6.2832
+        r = 4.0 + rnd() * 14.0
+        w.fish_x = land.POND_X + cos(a) * r
+        w.fish_z = land.POND_Z + sin(a) * r
+        w.fish_turn = rnd() * 6.2832
+        w.fish_t = 0.0
+        w.jumped = true
+        if wk != null { wakes.wakes_splash(wk as *Wakes, w.fish_x, w.fish_z, 0.2, 3.0) }
+    }
+}
+
+// Cow `k` (cow_actions' order) milked today.
+milk(w: *Life, a: ptr, l: *Ledger) -> string {
+    k = 0
+    while k < COWS {
+        if list.list_get_raw(w.cow_actions, k) == a {
+            (w.milked_day as int[])[k] = l.day
+            rules.add_good(l, rules.MILK, 1)
+            l.milk = l.milk + 1
+            return cow_name(k)
+        }
+        k = k + 1
+    }
+    return ""
+}
+
+is_cow(w: *Life, a: ptr) -> bool {
+    k = 0
+    while k < COWS {
+        if list.list_get_raw(w.cow_actions, k) == a { return true }
+        k = k + 1
+    }
+    return false
+}
+
+// The jars there are, taken.
+take_honey(w: *Life, l: *Ledger) -> int {
+    jars = w.honey as int
+    if jars < 1 { return 0 }
+    w.honey = w.honey - (jars as float)
+    rules.add_good(l, rules.HONEY, jars)
+    return jars
+}
