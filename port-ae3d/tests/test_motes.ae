@@ -1,0 +1,30 @@
+// The dust and pollen (farm.motes): when they show and how bright.
+
+import std.spec
+import farm.motes
+
+shown(fw: @keep ptr) {
+    spec.describe(fw, "when the motes show") {
+        spec.it("in good daylight") callback { spec.assert_true(motes.motes_shown(0.8, false, false)) }
+        spec.it("not at dusk, under 0.35 of the day's light") callback { spec.assert_false(motes.motes_shown(0.3, false, false)) }
+        spec.it("not in rain") callback { spec.assert_false(motes.motes_shown(1.0, true, false)) }
+        spec.it("not on Low quality") callback { spec.assert_false(motes.motes_shown(1.0, false, true)) }
+    }
+}
+
+light(fw: @keep ptr) {
+    spec.describe(fw, "how bright") {
+        spec.it("nothing at the edge of daylight") callback { spec.assert_near(motes.motes_light(motes.LIGHT_FROM, 0.5), 0.0, 0.0001) }
+        spec.it("full day, the sun high") callback { spec.assert_near(motes.motes_light(1.0, 1.0), 0.65, 0.0001) }
+        spec.it("brighter with the sun low, its beams through them") callback { spec.assert_near(motes.motes_light(1.0, 0.0), 1.15, 0.0001) }
+        spec.it("halfway into the day, half as bright") callback { spec.assert_near(motes.motes_light(0.675, 1.0), 0.325, 0.0001) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the motes (farm.motes)")
+    shown(fw)
+    light(fw)
+    return spec.run_summary(fw)
+}

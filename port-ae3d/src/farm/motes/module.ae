@@ -1,0 +1,98 @@
+// farm.motes: dust and pollen in the air round the farmer, after the
+// original's motes (about 110 warm points, #ffd9a0, added to the frame,
+// within 10 m of him and from 0.3 to 2 m over the crop), seen only in good
+// daylight and not in rain, brightest with the sun low (its beams through
+// them). One GPU emitter (ae3d.particles) kept round him: the motes are born
+// in a box about him and drift where they were born, so walking through
+// them passes them by.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.particles
+import ae3d.core (Vec3)
+import ae3d.engine (Engine)
+import ae3d.particles (Emitter)
+
+exports (Motes, motes, update, motes_shown, motes_light, MOST, LIGHT_FROM)
+
+// How many at most, how long each lives (so the rate that keeps MOST in
+// the air), the daylight they need, and their colour.
+const MOST = 110
+const LIFE_LOW = 5.0
+const LIFE_HIGH = 8.0
+const LIGHT_FROM = 0.35
+const RED = 1.0
+const GREEN = 0.851
+const BLUE = 0.627
+
+struct Motes {
+    em: ptr                  // *Emitter
+    light: float             // the brightness its colour keys were last made for
+}
+
+// Whether they show: good daylight (0 night .. 1 full day), no rain, and
+// not on Low quality.
+motes_shown(daylight: float, raining: bool, low: bool) -> bool {
+    return daylight > LIGHT_FROM && !raining && !low
+}
+
+// How bright: from nothing at LIGHT_FROM to most in full day, and half as
+// bright again with the sun low (`sun_up`, its height 0..1), its beams
+// slanting through them.
+motes_light(daylight: float, sun_up: float) -> float {
+    if daylight <= LIGHT_FROM { return 0.0 }
+    k = (daylight - LIGHT_FROM) / (1.0 - LIGHT_FROM)
+    if k > 1.0 { k = 1.0 }
+    low_sun = 1.0 - sun_up
+    if low_sun < 0.0 { low_sun = 0.0 }
+    if low_sun > 1.0 { low_sun = 1.0 }
+    return k * (0.65 + 0.5 * low_sun)
+}
+
+motes(e: *Engine) -> *Motes {
+    m = heap.new(Motes)
+    m.em = particles.emitter(e, MOST + 40) {
+        gpu(true)
+        position(0.0, 0.0 - 100.0, 0.0)
+        box(10.0, 0.85, 10.0)
+        rate(0.0)
+        speed(0.02, 0.1)
+        life(LIFE_LOW, LIFE_HIGH)
+        gravity(0.0, 0.015, 0.0)
+        drag(0.4)
+        wind(0.25)
+        turbulence(0.18, 0.35)
+        size_over_life(0.0, 0.05)
+        size_over_life(1.0, 0.07)
+        blend(core.BLEND_ADD)
+    } as ptr
+    m.light = 0.0 - 1.0
+    keys(m, 1.0)
+    return m
+}
+
+// The colour keys for `light`: in over the first fifth, out over the last.
+keys(m: *Motes, light: float) {
+    em = m.em as *Emitter
+    a = 0.85 * light
+    particles.clear_color_keys(em)
+    _a = particles.add_color_key(em, 0.0, RED, GREEN, BLUE, 0.0)
+    _b = particles.add_color_key(em, 0.2, RED, GREEN, BLUE, a)
+    _c = particles.add_color_key(em, 0.8, RED, GREEN, BLUE, a)
+    _d = particles.add_color_key(em, 1.0, RED, GREEN, BLUE, 0.0)
+    m.light = light
+}
+
+// A frame: about the farmer (his feet), 1.15 m up its middle, born only
+// while they show.
+update(m: *Motes, at: Vec3, daylight: float, sun_up: float, raining: bool, low: bool) {
+    em = m.em as *Emitter
+    particles.set_position(em, core.vec3(at.x, at.y + 1.15 + 0.3, at.z))
+    if !motes_shown(daylight, raining, low) {
+        particles.set_rate(em, 0.0)
+        return
+    }
+    particles.set_rate(em, (MOST as float) / ((LIFE_LOW + LIFE_HIGH) * 0.5))
+    light = motes_light(daylight, sun_up)
+    if light - m.light > 0.05 || m.light - light > 0.05 { keys(m, light) }
+}
