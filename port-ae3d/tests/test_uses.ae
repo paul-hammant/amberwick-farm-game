@@ -6,7 +6,6 @@
 // one side; which use it was and when each is there, on the other.
 
 import std.spec
-import farmtest
 import ae3d.core
 import ae3d.engine
 import ae3d.usable

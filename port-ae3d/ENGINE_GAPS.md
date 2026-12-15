@@ -88,3 +88,21 @@ port's bugs came from binding a name the engine already had.
   (`engine.engine_input(engine.engine_new())`), which builds the same input
   and opens no window.
 - **In ae3d:** export `default_input`, or a list of the names it reserves.
+
+## 7. aephysics defines articulation_dof_count twice
+
+`aephysics/articulation/module.ae` (the pin's, and aephysics' main as of
+2026-12-15) defines `articulation_dof_count` at line 2086 (sums `link.dofs`)
+and again at line 4340 (through `link_dofs`, which counts a free root as 6).
+Aether up to v0.987 kept the first and never ran the second; v0.989 refuses
+the file (E0400: a name declared twice is an error), so nothing that imports
+ae3d builds on it.
+
+- **Workaround:** aether.sh copies aephysics from the pin to
+  `build/deps/aephysics` on every build, leaving out the second definition,
+  and aether.toml's `[patch]` points aephysics there. Behaviour is what it
+  was on v0.987. The port uses no articulations. The pin is untouched.
+- **In aephysics:** keep one. The second looks like the intended one (the
+  comment above `link_dofs` says a floating root's 6 come first), but
+  callers at lines 1519, 1977, 2194 and 2225 have been running the first.
+

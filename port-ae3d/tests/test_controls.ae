@@ -9,7 +9,6 @@
 // engine's right-button look).
 
 import std.spec
-import farmtest
 import ae3d.engine
 import ae3d.input
 import ae3d.platform
@@ -74,20 +73,20 @@ keys(fw: @keep ptr) {
         i = game_input()
         with_key(i, platform.KEY_D)
         spec.it("D alone strafes right, all the way") callback {
-            farmtest.assert_near(input.axis(i, "foot_strafe"), 0.0 - 1.0, 0.0001, "foot_strafe with D down")
+            spec.assert_near(input.axis(i, "foot_strafe"), 0.0 - 1.0, 0.0001, "foot_strafe with D down")
         }
         spec.it("and steers right") callback {
-            farmtest.assert_near(input.axis(i, "steer"), 1.0, 0.0001, "steer with D down")
+            spec.assert_near(input.axis(i, "steer"), 1.0, 0.0001, "steer with D down")
         }
         release_key(i, platform.KEY_D)
         with_key(i, platform.KEY_A)
         spec.it("A alone strafes left, all the way") callback {
-            farmtest.assert_near(input.axis(i, "foot_strafe"), 1.0, 0.0001, "foot_strafe with A down")
+            spec.assert_near(input.axis(i, "foot_strafe"), 1.0, 0.0001, "foot_strafe with A down")
         }
         release_key(i, platform.KEY_A)
         with_key(i, platform.KEY_LEFT)
         spec.it("the left arrow turns one way") callback {
-            farmtest.assert_near(input.axis(i, "foot_turn"), 1.0, 0.0001, "foot_turn with left down")
+            spec.assert_near(input.axis(i, "foot_turn"), 1.0, 0.0001, "foot_turn with left down")
         }
         release_key(i, platform.KEY_LEFT)
         with_key(i, platform.KEY_T)

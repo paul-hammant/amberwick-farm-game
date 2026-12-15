@@ -11,7 +11,6 @@
 // so the shop flickered while E was held and nothing in it could be bought.
 
 import std.spec
-import farmtest
 import ae3d.engine
 import ae3d.input
 import ae3d.menu
@@ -84,7 +83,7 @@ title_then_shop(fw: @keep ptr) {
         tap(e, sc, platform.KEY_ENTER)
         spec.it("and Enter on its first row buys the bigger sack") callback {
             spec.assert_true(rules.owns(l, "sack2"), "the bigger sack owned")
-            farmtest.assert_near(l.money, 1820.0, 0.001, "money left of $2,000")
+            spec.assert_near(l.money, 1820.0, 0.001, "money left of $2,000")
             spec.assert_eq(l.cap, 600, "the sack's capacity")
         }
         spec.it("the shop is still open after buying") callback {

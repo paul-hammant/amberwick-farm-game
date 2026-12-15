@@ -414,7 +414,8 @@ missing.
 Every suite in tests/ is a `std.spec` suite; `./run_tests.sh` builds and runs
 them all and stops, non-zero, at the first that fails to build or fails a case
 (it used to pipe through `tail`, which lost the status). Helpers std.spec
-lacks are in tests/lib/farmtest (`assert_near`: AETHER_GAPS.md #1).
+lacked were in tests/lib/farmtest until Aether v0.989.0 added `spec.assert_near`
+and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 
 | Suite | Level | What it holds |
 |---|---|---|

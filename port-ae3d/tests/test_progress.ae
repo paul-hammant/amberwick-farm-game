@@ -6,38 +6,44 @@
 //     ae build tests/test_progress.ae --lib src -o build/test_progress && ./build/test_progress
 
 import std.spec
-import farmtest (near)
 import farm.rules
 
 row(id: string) -> int { return rules.shop_row(id) }
 
 catalogue(fw: @keep ptr) {
     spec.describe(fw, "catalogue") {
-        spec.it("25 things in the shop") callback { spec.assert_eq(rules.shop_count(), 25, "25 things in the shop") }
-        spec.it("13 skills") callback { spec.assert_eq(rules.skill_count(), 13, "13 skills") }
-        spec.it("14 goals in the journal") callback { spec.assert_eq(rules.goal_count(), 14, "14 goals in the journal") }
-        spec.it("12 milestones") callback { spec.assert_eq(rules.milestone_count(), 12, "12 milestones") }
-        spec.it("6 fields") callback { spec.assert_eq(rules.field_count(), 6, "6 fields") }
-        spec.it("the tractor costs $2,800") callback { farmtest.assert_near(rules.shop_price(row("tractor")), 2800.0, 0.01, "the tractor costs $2,800") }
-        spec.it("the crown costs $100,000") callback { farmtest.assert_near(rules.shop_price(row("crown")), 100000.0, 0.01, "the crown costs $100,000") }
-        spec.it("the corn field is at 44,74 to 96,120 with 4,400 clumps") callback { spec.assert_true(near(rules.field_rect(3, 0), 44.0, 0.01) && near(rules.field_rect(3, 3), 120.0, 0.01) && rules.field_clumps(3) == 4400, "the corn field is at 44,74 to 96,120 with 4,400 clumps") }
-        spec.it("lavender is the sixth field's crop, rows along z") callback { spec.assert_true(rules.field_crop(5) == rules.LAVENDER && !rules.field_rows_x(5), "lavender is the sixth field's crop, rows along z") }
+        spec.it("25 things in the shop") callback { spec.assert_eq(rules.shop_count(), 25) }
+        spec.it("13 skills") callback { spec.assert_eq(rules.skill_count(), 13) }
+        spec.it("14 goals in the journal") callback { spec.assert_eq(rules.goal_count(), 14) }
+        spec.it("12 milestones") callback { spec.assert_eq(rules.milestone_count(), 12) }
+        spec.it("6 fields") callback { spec.assert_eq(rules.field_count(), 6) }
+        spec.it("the tractor costs $2,800") callback { spec.assert_near(rules.shop_price(row("tractor")), 2800.0, 0.01) }
+        spec.it("the crown costs $100,000") callback { spec.assert_near(rules.shop_price(row("crown")), 100000.0, 0.01) }
+        spec.it("the corn field is at 44,74 to 96,120 with 4,400 clumps") callback {
+            spec.assert_near(rules.field_rect(3, 0), 44.0, 0.01)
+            spec.assert_near(rules.field_rect(3, 3), 120.0, 0.01)
+            spec.assert_true(rules.field_clumps(3) == 4400)
+        }
+        spec.it("lavender is the sixth field's crop, rows along z") callback { spec.assert_true(rules.field_crop(5) == rules.LAVENDER && !rules.field_rows_x(5)) }
     }
 }
 
 crops(fw: @keep ptr) {
     spec.describe(fw, "crops") {
         l = rules.ledger()
-        spec.it("wheat cheapest of the cut crops, pumpkin the dearest a piece") callback { spec.assert_true(rules.crop_price(l, rules.WHEAT) == 1.5 && rules.crop_price(l, rules.PUMPKIN) == 9.0 && rules.crop_price(l, rules.BARLEY) < 1.5, "wheat cheapest of the cut crops, pumpkin the dearest a piece") }
+        spec.it("wheat cheapest of the cut crops, pumpkin the dearest a piece") callback { spec.assert_true(rules.crop_price(l, rules.WHEAT) == 1.5 && rules.crop_price(l, rules.PUMPKIN) == 9.0 && rules.crop_price(l, rules.BARLEY) < 1.5) }
         _a = rules.add_crop(l, rules.LAVENDER, 10, false)
         _b = rules.add_crop(l, rules.BARLEY, 10, true)
         rules.add_good(l, rules.EGG, 2)
-        spec.it("a mixed sack: 10 x 3.20 + 10 x 11.00 + 2 eggs x 25 = 192") callback { farmtest.assert_near(rules.sack_value(l), 192.0, 0.001, "a mixed sack: 10 x 3.20 + 10 x 11.00 + 2 eggs x 25 = 192") }
-        spec.it("goods do not take the grain's room") callback { spec.assert_true(rules.held(l) == 20 && rules.room(l) == 180, "goods do not take the grain's room") }
+        spec.it("a mixed sack: 10 x 3.20 + 10 x 11.00 + 2 eggs x 25 = 192") callback { spec.assert_near(rules.sack_value(l), 192.0, 0.001) }
+        spec.it("goods do not take the grain's room") callback { spec.assert_true(rules.held(l) == 20 && rules.room(l) == 180) }
         paid = rules.sell_sack(l)
-        spec.it("selling pays all of it and counts the eggs") callback { spec.assert_true(near(paid, 192.0, 0.001) && l.eggs == 2 && rules.goods_held(l) == 0, "selling pays all of it and counts the eggs") }
-        spec.it("barley regrows in 230 s") callback { farmtest.assert_near(rules.regrow_crop(rules.BARLEY, 0.0, 115.0, false, 1.0), 0.5, 0.001, "barley regrows in 230 s") }
-        spec.it("fertilizer doubles it") callback { farmtest.assert_near(rules.regrow_crop(rules.BARLEY, 0.0, 57.5, false, 2.0), 0.5, 0.001, "fertilizer doubles it") }
+        spec.it("selling pays all of it and counts the eggs") callback {
+            spec.assert_near(paid, 192.0, 0.001)
+            spec.assert_true(l.eggs == 2 && rules.goods_held(l) == 0)
+        }
+        spec.it("barley regrows in 230 s") callback { spec.assert_near(rules.regrow_crop(rules.BARLEY, 0.0, 115.0, false, 1.0), 0.5, 0.001) }
+        spec.it("fertilizer doubles it") callback { spec.assert_near(rules.regrow_crop(rules.BARLEY, 0.0, 57.5, false, 2.0), 0.5, 0.001) }
     }
 }
 
@@ -45,81 +51,103 @@ shop(fw: @keep ptr) {
     spec.describe(fw, "shop") {
         l = rules.ledger()
         l.money = 100.0
-        spec.it("the bigger sack wants $80 more") callback { spec.assert_str_eq(rules.why_not(l, row("sack2")), "$80 more", "the bigger sack wants $80 more") }
+        spec.it("the bigger sack wants $80 more") callback { spec.assert_str_eq(rules.why_not(l, row("sack2")), "$80 more") }
         l.money = 5000.0
-        spec.it("the cart needs the bigger sack first") callback { spec.assert_str_eq(rules.why_not(l, row("cart")), "Needs the Bigger Sack", "the cart needs the bigger sack first") }
-        spec.it("the combine needs the tractor") callback { spec.assert_str_eq(rules.why_not(l, row("combine")), "Needs the Tractor", "the combine needs the tractor") }
-        spec.it("the bigger sack is bought") callback { spec.assert_true(rules.buy(l, row("sack2")) == "" && near(l.money, 4820.0, 0.01) && l.cap == 600, "the bigger sack is bought") }
-        spec.it("and cannot be bought twice") callback { spec.assert_str_eq(rules.buy(l, row("sack2")), "Owned", "and cannot be bought twice") }
-        spec.it("then the cart: 2,400") callback { spec.assert_true(rules.buy(l, row("cart")) == "" && l.cap == 2400, "then the cart: 2,400") }
+        spec.it("the cart needs the bigger sack first") callback { spec.assert_str_eq(rules.why_not(l, row("cart")), "Needs the Bigger Sack") }
+        spec.it("the combine needs the tractor") callback { spec.assert_str_eq(rules.why_not(l, row("combine")), "Needs the Tractor") }
+        spec.it("the bigger sack is bought") callback {
+            spec.assert_true(rules.buy(l, row("sack2")) == "")
+            spec.assert_near(l.money, 4820.0, 0.01)
+            spec.assert_true(l.cap == 600)
+        }
+        spec.it("and cannot be bought twice") callback { spec.assert_str_eq(rules.buy(l, row("sack2")), "Owned") }
+        spec.it("then the cart: 2,400") callback { spec.assert_true(rules.buy(l, row("cart")) == "" && l.cap == 2400) }
         l.points = 1
         _g1 = rules.learn(l, rules.skill_row("g1"))
         l.points = 1
-        spec.it("Deep Pockets learnt") callback { spec.assert_true(rules.learn(l, rules.skill_row("g2")) == "" && l.cap == 3600, "Deep Pockets learnt") }
-        spec.it("the longer blade: reach 3.0") callback { spec.assert_true(rules.buy(l, row("blade1")) == "" && near(rules.blade_reach(l), 3.0, 0.001), "the longer blade: reach 3.0") }
-        spec.it("oiled hinges: 0.32 s a swing") callback { spec.assert_true(rules.buy(l, row("swing1")) == "" && near(rules.swing_seconds(l, 0, 0.0), 0.32, 0.0001), "oiled hinges: 0.32 s a swing") }
-        spec.it("a field bought opens it") callback { spec.assert_true(rules.buy(l, row("field:barley")) == "" && rules.field_owned(l, 1) && rules.fields_owned(l) == 2, "a field bought opens it") }
-        spec.it("fertilizer can be bought again and again") callback { spec.assert_true(rules.buy(l, row("fertilizer")) == "" && rules.buy(l, row("fertilizer")) == "" && near(l.grow_days, 2.0, 0.001), "fertilizer can be bought again and again") }
-        spec.it("and doubles growth while it lasts") callback { farmtest.assert_near(rules.grow_mul(l), 2.0, 0.001, "and doubles growth while it lasts") }
+        spec.it("Deep Pockets learnt") callback { spec.assert_true(rules.learn(l, rules.skill_row("g2")) == "" && l.cap == 3600) }
+        spec.it("the longer blade: reach 3.0") callback {
+            spec.assert_true(rules.buy(l, row("blade1")) == "")
+            spec.assert_near(rules.blade_reach(l), 3.0, 0.001)
+        }
+        spec.it("oiled hinges: 0.32 s a swing") callback {
+            spec.assert_true(rules.buy(l, row("swing1")) == "")
+            spec.assert_near(rules.swing_seconds(l, 0, 0.0), 0.32, 0.0001)
+        }
+        spec.it("a field bought opens it") callback { spec.assert_true(rules.buy(l, row("field:barley")) == "" && rules.field_owned(l, 1) && rules.fields_owned(l) == 2) }
+        spec.it("fertilizer can be bought again and again") callback {
+            spec.assert_true(rules.buy(l, row("fertilizer")) == "" && rules.buy(l, row("fertilizer")) == "")
+            spec.assert_near(l.grow_days, 2.0, 0.001)
+        }
+        spec.it("and doubles growth while it lasts") callback { spec.assert_near(rules.grow_mul(l), 2.0, 0.001) }
     }
 }
 
 skills(fw: @keep ptr) {
     spec.describe(fw, "skills") {
         l = rules.ledger()
-        spec.it("no points, no skill") callback { spec.assert_str_eq(rules.learn(l, rules.skill_row("c1")), "No skill points", "no points, no skill") }
+        spec.it("no points, no skill") callback { spec.assert_str_eq(rules.learn(l, rules.skill_row("c1")), "No skill points") }
         l.points = 5
-        spec.it("Rhythm needs Sharp Edge") callback { spec.assert_str_eq(rules.why_not_skill(l, rules.skill_row("c2")), "Needs Sharp Edge", "Rhythm needs Sharp Edge") }
-        spec.it("Sharp Edge learnt: cut radius x1.2") callback { spec.assert_true(rules.learn(l, rules.skill_row("c1")) == "" && near(rules.blade_reach(l), 2.76, 0.001), "Sharp Edge learnt: cut radius x1.2") }
-        spec.it("Swift Harvest needs a gathering skill too") callback { spec.assert_str_eq(rules.why_not_skill(l, rules.skill_row("x1")), "Needs Light Fingers", "Swift Harvest needs a gathering skill too") }
+        spec.it("Rhythm needs Sharp Edge") callback { spec.assert_str_eq(rules.why_not_skill(l, rules.skill_row("c2")), "Needs Sharp Edge") }
+        spec.it("Sharp Edge learnt: cut radius x1.2") callback {
+            spec.assert_true(rules.learn(l, rules.skill_row("c1")) == "")
+            spec.assert_near(rules.blade_reach(l), 2.76, 0.001)
+        }
+        spec.it("Swift Harvest needs a gathering skill too") callback { spec.assert_str_eq(rules.why_not_skill(l, rules.skill_row("x1")), "Needs Light Fingers") }
         _g = rules.learn(l, rules.skill_row("g1"))
-        spec.it("with both, it is learnt, a point spent each") callback { spec.assert_true(rules.learn(l, rules.skill_row("x1")) == "" && l.points == 2, "with both, it is learnt, a point spent each") }
-        spec.it("it gathers a quarter of a swing") callback { farmtest.assert_near(rules.swing_gathers(l), 0.25, 0.0001, "it gathers a quarter of a swing") }
-        spec.it("Light Fingers: gather radius 4 m") callback { farmtest.assert_near(rules.gather_radius(l), 4.0, 0.001, "Light Fingers: gather radius 4 m") }
-        spec.it("a skill learnt twice is refused") callback { spec.assert_str_eq(rules.learn(l, rules.skill_row("c1")), "Learnt", "a skill learnt twice is refused") }
+        spec.it("with both, it is learnt, a point spent each") callback { spec.assert_true(rules.learn(l, rules.skill_row("x1")) == "" && l.points == 2) }
+        spec.it("it gathers a quarter of a swing") callback { spec.assert_near(rules.swing_gathers(l), 0.25, 0.0001) }
+        spec.it("Light Fingers: gather radius 4 m") callback { spec.assert_near(rules.gather_radius(l), 4.0, 0.001) }
+        spec.it("a skill learnt twice is refused") callback { spec.assert_str_eq(rules.learn(l, rules.skill_row("c1")), "Learnt") }
         _r = rules.learn(l, rules.skill_row("c2"))
-        spec.it("Rhythm: five stacks make a swing 1.4 times as fast") callback { farmtest.assert_near(rules.swing_seconds(l, 9, 0.0), 0.3, 0.0001, "Rhythm: five stacks make a swing 1.4 times as fast") }
+        spec.it("Rhythm: five stacks make a swing 1.4 times as fast") callback { spec.assert_near(rules.swing_seconds(l, 9, 0.0), 0.3, 0.0001) }
         m = rules.ledger()
-        spec.it("golden ears 1 in 400") callback { spec.assert_eq(rules.golden_odds(m), 400, "golden ears 1 in 400") }
+        spec.it("golden ears 1 in 400") callback { spec.assert_eq(rules.golden_odds(m), 400) }
         rules.unlock_all(m)
-        spec.it("Golden Touch: 1 in 220") callback { spec.assert_eq(rules.golden_odds(m), 220, "Golden Touch: 1 in 220") }
-        spec.it("Long Reach: gathering from 12 m") callback { farmtest.assert_near(rules.gather_radius(m), 12.0, 0.001, "Long Reach: gathering from 12 m") }
-        spec.it("everything unlocked: every field, both machines, no crown") callback { spec.assert_true(rules.fields_owned(m) == 6 && rules.machines_owned(m) == 2 && m.crown == 0, "everything unlocked: every field, both machines, no crown") }
+        spec.it("Golden Touch: 1 in 220") callback { spec.assert_eq(rules.golden_odds(m), 220) }
+        spec.it("Long Reach: gathering from 12 m") callback { spec.assert_near(rules.gather_radius(m), 12.0, 0.001) }
+        spec.it("everything unlocked: every field, both machines, no crown") callback { spec.assert_true(rules.fields_owned(m) == 6 && rules.machines_owned(m) == 2 && m.crown == 0) }
     }
 }
 
 goals(fw: @keep ptr) {
     spec.describe(fw, "goals") {
         l = rules.ledger()
-        spec.it("nothing reached yet") callback { spec.assert_true(rules.check_goals(l) == 0 - 1 && rules.check_milestones(l) == 0 - 1, "nothing reached yet") }
+        spec.it("nothing reached yet") callback { spec.assert_true(rules.check_goals(l) == 0 - 1 && rules.check_milestones(l) == 0 - 1) }
         l.cut = 120
-        spec.it("Cut 100 plants is 100% along") callback { farmtest.assert_near(rules.goal_progress(l, 0), 1.0, 0.0001, "Cut 100 plants is 100% along") }
-        spec.it("Cut 1,000 plants is 12% along") callback { farmtest.assert_near(rules.goal_progress(l, 1), 0.12, 0.0001, "Cut 1,000 plants is 12% along") }
+        spec.it("Cut 100 plants is 100% along") callback { spec.assert_near(rules.goal_progress(l, 0), 1.0, 0.0001) }
+        spec.it("Cut 1,000 plants is 12% along") callback { spec.assert_near(rules.goal_progress(l, 1), 0.12, 0.0001) }
         g = rules.check_goals(l)
-        spec.it("Cut 100 plants reached, $50 paid") callback { spec.assert_true(g == 0 && near(l.money, 50.0, 0.001), "Cut 100 plants reached, $50 paid") }
-        spec.it("and only once") callback { spec.assert_eq(rules.check_goals(l), 0 - 1, "and only once") }
+        spec.it("Cut 100 plants reached, $50 paid") callback {
+            spec.assert_true(g == 0)
+            spec.assert_near(l.money, 50.0, 0.001)
+        }
+        spec.it("and only once") callback { spec.assert_eq(rules.check_goals(l), 0 - 1) }
         _a = rules.add_grain(l, 10, false)
         _p = rules.sell_sack(l)
-        spec.it("the first sale: a goal ($25)") callback { spec.assert_true(rules.check_goals(l) == 3 && near(l.money, 90.0, 0.001), "the first sale: a goal ($25)") }
-        spec.it("and a milestone, once") callback { spec.assert_true(rules.check_milestones(l) == 0 && rules.check_milestones(l) == 0 - 1, "and a milestone, once") }
+        spec.it("the first sale: a goal ($25)") callback {
+            spec.assert_true(rules.check_goals(l) == 3)
+            spec.assert_near(l.money, 90.0, 0.001)
+        }
+        spec.it("and a milestone, once") callback { spec.assert_true(rules.check_milestones(l) == 0 && rules.check_milestones(l) == 0 - 1) }
         l.day = 8
-        spec.it("day 8 reached") callback { spec.assert_eq(rules.check_goals(l), 12, "day 8 reached") }
-        spec.it("and day 7's milestone") callback { spec.assert_eq(rules.check_milestones(l), 10, "and day 7's milestone") }
+        spec.it("day 8 reached") callback { spec.assert_eq(rules.check_goals(l), 12) }
+        spec.it("and day 7's milestone") callback { spec.assert_eq(rules.check_milestones(l), 10) }
     }
 }
 
 next_goal(fw: @keep ptr) {
     spec.describe(fw, "next goal") {
         l = rules.ledger()
-        spec.it("the first next goal is the bigger sack ($180)") callback { spec.assert_eq(rules.next_goal(l), row("sack2"), "the first next goal is the bigger sack ($180)") }
+        spec.it("the first next goal is the bigger sack ($180)") callback { spec.assert_eq(rules.next_goal(l), row("sack2")) }
         l.money = 10000.0
         _a = rules.buy(l, row("sack2"))
-        spec.it("then the longer blade ($320)") callback { spec.assert_eq(rules.next_goal(l), row("blade1"), "then the longer blade ($320)") }
+        spec.it("then the longer blade ($320)") callback { spec.assert_eq(rules.next_goal(l), row("blade1")) }
         _b = rules.buy(l, row("blade1"))
-        spec.it("then oiled hinges ($520), now its blade is owned") callback { spec.assert_eq(rules.next_goal(l), row("swing1"), "then oiled hinges ($520), now its blade is owned") }
+        spec.it("then oiled hinges ($520), now its blade is owned") callback { spec.assert_eq(rules.next_goal(l), row("swing1")) }
         m = rules.ledger()
         rules.unlock_all(m)
-        spec.it("everything but the crown owned: the crown is next") callback { spec.assert_eq(rules.next_goal(m), row("crown"), "everything but the crown owned: the crown is next") }
+        spec.it("everything but the crown owned: the crown is next") callback { spec.assert_eq(rules.next_goal(m), row("crown")) }
     }
 }
 

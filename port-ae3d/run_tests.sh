@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 mkdir -p build
 for t in tests/test_*.ae; do
   name=$(basename "$t" .ae)
-  if ! "$AE" build "$t" --lib src --lib tests/lib -o "build/$name" > "build/$name.build.log" 2>&1; then
+  if ! "$AE" build "$t" --lib src -o "build/$name" > "build/$name.build.log" 2>&1; then
     grep -E "error|-->" "build/$name.build.log" | head -20
     echo "$name: did not build"
     exit 1
