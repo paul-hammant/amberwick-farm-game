@@ -29,6 +29,8 @@ import ae3d.ribbons
 import ae3d.skypalette
 import ae3d.usable
 import ae3d.usable (Usables)
+import farm.game
+import farm.game (Farm)
 import farm.land
 import farm.debug
 import farm.yard
@@ -73,78 +75,6 @@ import ae3d.car (Car)
 import ae3d.vehicle
 import ae3d.viewmodel
 
-struct Farm {
-    palette: ptr        // *Palette
-    land: ptr           // *Land
-    yard: ptr           // *Yard
-    fields: ptr         // list of *Field
-    home: ptr           // *Field, the home wheat
-    ledger: ptr         // *Ledger
-    player: ptr         // *Player, null when flying
-    scythe: ptr         // *Scythe
-    harvest: ptr        // *Harvest
-    sounds: ptr         // *Sounds
-    hud: ptr            // *GameHud
-    uses: ptr           // *Uses: the trailer, stall, bed, jetty and bell
-    usables: ptr        // *Usables
-    sell: ptr           // *Action: sell at the trailer
-    shop: ptr           // *Action: the shop at the stall
-    screens: ptr        // *Screens
-    signs: ptr          // *FieldSigns
-    stacks: int         // swings in a row (Rhythm)
-    cutting_run: float  // seconds of cutting without a stop (Momentum)
-    since_swing: float
-    locked_wait: float  // seconds before a locked field is mentioned again
-    field_clock: float
-    field_share: float
-    field_at: int       // the field stood in, or -1
-    scene: ptr          // *Scenery: the mills, the village, the pond
-    meadow: ptr         // *Meadow: the short grass near the farmer, or null
-    motes: ptr          // *Motes: the dust and pollen in the air round him
-    loading: ptr        // *Loading: the screen while the farm is built
-    load_stage: int     // the next part to build (load_step)
-    loaded: bool        // all built: the game runs
-    dressing: ptr       // *Dressing: the gates, laundry, smoke and vane, or null
-    tractor: ptr        // *Machine, once bought
-    combine: ptr
-    driving: ptr        // *Machine being driven, or null
-    tractor_use: ptr    // *Action: climb into the tractor
-    combine_use: ptr
-    cam_mode: int       // in a machine: 0 chase, 1 cab, 2 high (V)
-    cam_at: Vec3        // the chase camera's place, smoothed
-    unload_wait: float
-    engine: ptr         // *Engine
-    life: ptr           // *Life: the animals and the wildlife
-    voice_clock: float  // seconds to the next cluck or moo heard
-    day: ptr            // *Daytime: the clock, the lamps, the weather
-    bed: ptr            // *Action: sleep
-    earned_at_dawn: float
-    fishing: ptr        // *Fishing
-    fish_use: ptr       // *Action: fish from the jetty's end
-    finale: ptr         // *Finale: the bell and the crown
-    bell_use: ptr       // *Action: ring the Big Harvest bell
-    base: ptr           // *Baseline: the scene as made, for saves
-    save_clock: float
-    played: float       // seconds played before this run (a save's)
-    photo: bool         // P: no HUD, no tool
-    music: bool         // M
-    tip_step: int       // the tutorial's step, 5 when done
-    tip_clock: float
-    won: bool
-    scripted: bool      // a run with no keyboard (AE3D_FRAMES)
-    avatar: ptr         // *Avatar: the farmer seen from outside
-    third: bool         // V on foot: the third-person camera
-    third_at: Vec3      // its place, smoothed
-    was_night: bool
-    hour: float
-    time: float
-    demo: int
-    gather_acc: float
-    pop_wait: float
-    pouring: float
-    coins_left: int
-    coin_wait: float
-}
 
 var g_farm: ptr = null
 
@@ -315,7 +245,7 @@ load_step(f: *Farm, e: *Engine) -> bool {
         if !f.scripted && core.env_int("AMBERWICK_TITLE", 1) != 0 {
             screens.open_title(f.screens as *Screens, e, persist.slot_info(SAVE_PATH) != null)
         }
-        settings(f, e)
+        game.settings(f, e)
         if f.demo == 10 { screens.open_title(f.screens as *Screens, e, true) }
         if f.demo == 11 { screens.open_pause(f.screens as *Screens, e) }
     }
@@ -601,7 +531,7 @@ machine_cut(context: ptr, j: int, i: int, keep: bool) -> int {
 }
 
 // In a machine: the controls, the cut, the camera, unloading, and E to climb down.
-drive(f: *Farm, e: *Engine, delta: float, menu_open: bool) -> (string, string, string) {
+drive(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
     m = f.driving as *Machine
     l = f.ledger as *Ledger
     s = f.sounds as *Sounds
@@ -666,19 +596,18 @@ drive(f: *Farm, e: *Engine, delta: float, menu_open: bool) -> (string, string, s
     p.eye = core.v3_add(at, core.vec3(0.0, 2.0, 0.0))
     p.look = fwd
     // by the farm trailer with a load: unload (the hopper does it itself)
-    key = ""
-    label = ""
-    price = ""
     tx = at.x - 3.0
     tz = at.z - 5.0
     near_trailer = tx * tx + tz * tz < 120.0
     f.unload_wait = f.unload_wait - delta
     if near_trailer && m.load > 0 {
-        worth = rules.units_value(l, m.units)
-        key = "E"
-        label = "Unload the trailer"
-        if m.kind == machines.COMBINE { label = "Unload the tank" }
-        price = "+$${rules.dollars(worth)}"
+        what = "Unload the trailer"
+        if m.kind == machines.COMBINE { what = "Unload the tank" }
+        game.offer(f) {
+            keycap("E")
+            action(what)
+            worth("+$${rules.dollars(rules.units_value(l, m.units))}")
+        }
         auto = m.kind == machines.TRACTOR && rules.owns(l, "hopper") && machines.speed(m) < 0.5
         if (input.pressed(keys, "use") && !menu_open) || auto || (f.demo == 8 && f.time > 2.0) {
             if f.unload_wait <= 0.0 {
@@ -692,13 +621,16 @@ drive(f: *Farm, e: *Engine, delta: float, menu_open: bool) -> (string, string, s
                 f.unload_wait = 1.0
             }
         }
-        return key, label, price
+        return
     }
     if input.pressed(keys, "use") && !menu_open {
         leave(f, e)
-        return "", "", ""
+        return
     }
-    return "E", "Climb down", ""
+    game.offer(f) {
+        keycap("E")
+        action("Climb down")
+    }
 }
 
 // E at an animal or the hives: milk, pet, take the honey.
@@ -832,7 +764,7 @@ live(f: *Farm, e: *Engine, delta: float) {
     indoors = f.player != null && !riding && life.in_house(feet.x, feet.z)
     life.dog_farmer(w, indoors, riding, fwd)
     // out of a working machine's way (not on Low)
-    low = is_low(f)
+    low = game.is_low(f)
     if f.tractor != null {
         tm = f.tractor as *Machine
         reach = 0.0
@@ -1017,39 +949,6 @@ marks(f: *Farm) -> Marks {
     return m
 }
 
-// Low quality chosen in the settings, or AMBERWICK_LOW=1.
-is_low(f: *Farm) -> bool {
-    return screens.low_quality(f.screens as *Screens) || core.env_int("AMBERWICK_LOW", 0) != 0
-}
-
-// The settings read into the game: volume, music, the mouse, quality.
-settings(f: *Farm, e: *Engine) {
-    sc = f.screens as *Screens
-    sound.set_volume(f.sounds as *Sounds, screens.volume(sc))
-    f.music = screens.music_on(sc)
-    if f.player != null { (f.player as *Player).sensitivity = screens.sensitivity(sc) }
-    low = is_low(f)
-    // Low quality (the original's: less of everything the eye will not miss):
-    // the engine's own LOW preset (no bloom, occlusion, fog volumes or MSAA,
-    // a smaller render), shadows 80 m out, the crops' cheaper shapes at 0.65
-    // of the distance, no short grass, cloud shadows, chimney smoke or motes,
-    // half the cut bits, and no animals stepping out of a machine's way.
-    if f.meadow != null { meadow.set_on(f.meadow as *Meadow, e, !low) }
-    if f.dressing != null { dressing.set_low(f.dressing as *Dressing, low) }
-    harvest.set_low(low)
-    if low {
-        _q = engine.quality(e, engine.QUALITY_LOW)
-        engine.engine_set_shadow_distance(e, 80.0)
-        crops.apply_lod_scale(f.fields, 0.65)
-        engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.0)
-    } else {
-        _q = engine.quality(e, engine.QUALITY_HIGH)
-        engine.engine_set_shadow_distance(e, core.env_float("AMBERWICK_SHADOW_DISTANCE", 160.0))
-        crops.apply_lod_scale(f.fields, 1.0)
-        engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.35)
-    }
-}
-
 behaviour_place(o: *GameObject, at: Vec3) {
     behaviour.object_set_position(o, at)
 }
@@ -1109,7 +1008,7 @@ update(state: ptr, go: *GameObject, delta: float) {
         if save_game(f, e) { gamehud.say(f.hud as *GameHud, "Saved") }
     }
     if sc.want_quit { engine.engine_stop(e) }
-    if sc.settings_changed { settings(f, e) }
+    if sc.settings_changed { game.settings(f, e) }
     menu_open = screens.is_open(e)
     if input.pressed(keys, "music") {
         f.music = !f.music
@@ -1155,7 +1054,7 @@ update(state: ptr, go: *GameObject, delta: float) {
     if f.driving != null { near = machines.position(f.driving as *Machine) } else if f.player != null { near = player.feet(f.player as *Player) }
     sun_up = core.sin_of(3.14159265 * (d.hour - 6.0) / 12.0)
     if sun_up < 0.0 { sun_up = 0.0 }
-    motes.update(f.motes as *Motes, near, 1.0 - d.night, sun_up, daytime.raining(d), is_low(f))
+    motes.update(f.motes as *Motes, near, 1.0 - d.night, sun_up, daytime.raining(d), game.is_low(f))
     uses.refresh(f.uses as *Uses, l, fishing.active(f.fishing as *Fishing))
     if l.grow_days > 0.0 { l.grow_days = l.grow_days - delta / 1020.0 }
     if input.pressed(keys, "daylook") { daytime.next_look(d) }
@@ -1187,10 +1086,7 @@ update(state: ptr, go: *GameObject, delta: float) {
     }
     if f.scene != null { scenery.update(f.scene as *Scenery, delta, 0.6, 0.0 - 0.8, gust) }
 
-    prompt_key = ""
-    prompt_label = ""
-    prompt_price = ""
-    hold = 0.0
+    game.prompt_clear(f)
     if f.tractor != null { machines.update(f.tractor as *Machine, delta) }
     if f.combine != null {
         cm = f.combine as *Machine
@@ -1208,7 +1104,7 @@ update(state: ptr, go: *GameObject, delta: float) {
         }
     }
     if f.driving != null {
-        prompt_key, prompt_label, prompt_price = drive(f, e, delta, menu_open)
+        drive(f, e, delta, menu_open)
         dm = f.driving as *Machine
         av = f.avatar as *Avatar
         in_cab = f.cam_mode != 1
@@ -1292,15 +1188,19 @@ update(state: ptr, go: *GameObject, delta: float) {
         }
         // the hint: grain on the ground nearby and room in the sack
         if !gathering && !rules.full(l) && harvest.loose_near(h, player.feet(p), rules.GATHER_RADIUS * 2.5) {
-            prompt_key = "RMB"
-            prompt_label = "Hold to gather the grain"
+            game.offer(f) {
+                keycap("RMB")
+                action("Hold to gather the grain")
+            }
         }
         // a pumpkin in reach to pick
         pick = harvest.pick_target(h, f.fields, p.eye, p.look)
         if pick >= 0 {
-            prompt_key = "E"
-            prompt_label = "Pick the pumpkin"
-            prompt_price = "+$${rules.dollars(rules.crop_price(l, rules.PUMPKIN))}"
+            game.offer(f) {
+                keycap("E")
+                action("Pick the pumpkin")
+                worth("+$${rules.dollars(rules.crop_price(l, rules.PUMPKIN))}")
+            }
             if input.pressed(keys, "use") {
                 if harvest.pick(h, f.fields, pick, l) {
                     sound.pop(s, rules.fill_share(l))
@@ -1319,18 +1219,24 @@ update(state: ptr, go: *GameObject, delta: float) {
             println("use t=${f.time} eye ${p.eye.x},${p.eye.y},${p.eye.z} look ${p.look.x},${p.look.y},${p.look.z} focus ${usable.action_label(a)} every ${usable.action_label(usable.focus_every(u, p.eye, p.look))} pick ${pick} bell ${bp.x},${bp.y},${bp.z} owns ${rules.owns(l, "bell")}")
         }
         if a != null && pick < 0 {
-            prompt_key = "E"
-            prompt_label = usable.action_label(a)
-            worth = rules.sack_value(l)
+            game.offer(f) {
+                keycap("E")
+                action(usable.action_label(a))
+            }
+            sack = rules.sack_value(l)
             sign = fieldsigns.field_of(f.signs as *FieldSigns, a)
             if a == (f.sell as *usable.Action) {
-                if worth > 0.0 { prompt_price = "+$${rules.dollars(worth)}" } else { prompt_label = "The sack is empty" }
+                if sack > 0.0 {
+                    game.offer(f) { worth("+$${rules.dollars(sack)}") }
+                } else {
+                    game.offer(f) { action("The sack is empty") }
+                }
             }
             if f.life != null && a == ((f.life as *Life).hive_action as *usable.Action) {
                 jars = ((f.life as *Life).honey) as int
-                prompt_label = "Take ${jars} jars of honey"
+                game.offer(f) { action("Take ${jars} jars of honey") }
             }
-            if sign >= 0 { prompt_price = "$${rules.dollars(rules.field_price(sign))}" }
+            if sign >= 0 { game.offer(f) { worth("$${rules.dollars(rules.field_price(sign))}") } }
             using = input.held(keys, "use") && !menu_open
             // AMBERWICK_DEMO=2: a full sack, sold at a second and a half
             if f.demo == 2 { using = f.time > 1.5 && f.time < 1.7 }
@@ -1370,7 +1276,7 @@ update(state: ptr, go: *GameObject, delta: float) {
                     if why == "" { bought(f, row) } else { gamehud.say(f.hud as *GameHud, why) }
                 }
             }
-            hold = usable.hold_progress(u)
+            game.offer(f) { held_for(usable.hold_progress(u)) }
         }
         field_chip(f, player.feet(p), delta)
         fieldsigns.draw(f.signs as *FieldSigns, e, p.eye)
@@ -1417,9 +1323,10 @@ update(state: ptr, go: *GameObject, delta: float) {
             f.coin_wait = 0.06
         }
     }
-    if menu_open || fishing.active(fi) { prompt_label = "" }
+    if menu_open || fishing.active(fi) { game.withdraw(f) }
     if screens.show_fps(sc) { gamehud.time(f.hud as *GameHud, "Day ${l.day}  ${daytime.clock_text(d)}  ${(engine.engine_fps(e) + 0.5) as int} fps") }
-    gamehud.draw(f.hud as *GameHud, e, l, prompt_key, prompt_label, prompt_price, hold, f.photo, delta)
+    pr = game.offer(f)
+    gamehud.draw(f.hud as *GameHud, e, l, pr.key, pr.label, pr.price, pr.hold, f.photo, delta)
     if !f.photo {
         fishing.draw(fi, e)
         if core.env_int("AMBERWICK_MINIMAP", 1) != 0 { minimap.draw(e, l, marks(f)) }

@@ -1,0 +1,184 @@
+// farm.game: the farm as one record (Farm), which every part of the game's
+// frame works on (farm.news, farm.driving, farm.livestock, farm.onfoot,
+// farm.saves, farm.boot), and what they share: where the farmer is, the
+// quality setting, and what the HUD offers this frame.
+//
+// The offer is said as a block of what it has, set where it is decided:
+//
+//     game.offer(f) {
+//         keycap("E")
+//         action("Pick the pumpkin")
+//         worth("+$9")
+//     }
+//
+// A later offer in the same frame overrides only what it names, so the
+// sell prompt can change just its price, or say the sack is empty.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.core (Vec3)
+import ae3d.engine (Engine)
+import farm.screens
+import farm.screens (Screens)
+import farm.sound
+import farm.sound (Sounds)
+import farm.player
+import farm.player (Player)
+import farm.meadow
+import farm.meadow (Meadow)
+import farm.dressing
+import farm.dressing (Dressing)
+import farm.harvest
+import farm.crops
+import farm.machines
+import farm.machines (Machine)
+
+struct Farm {
+    palette: ptr        // *Palette
+    land: ptr           // *Land
+    yard: ptr           // *Yard
+    fields: ptr         // list of *Field
+    home: ptr           // *Field, the home wheat
+    ledger: ptr         // *Ledger
+    player: ptr         // *Player, null when flying
+    scythe: ptr         // *Scythe
+    harvest: ptr        // *Harvest
+    sounds: ptr         // *Sounds
+    hud: ptr            // *GameHud
+    uses: ptr           // *Uses: the trailer, stall, bed, jetty and bell
+    usables: ptr        // *Usables
+    sell: ptr           // *Action: sell at the trailer
+    shop: ptr           // *Action: the shop at the stall
+    screens: ptr        // *Screens
+    signs: ptr          // *FieldSigns
+    stacks: int         // swings in a row (Rhythm)
+    cutting_run: float  // seconds of cutting without a stop (Momentum)
+    since_swing: float
+    locked_wait: float  // seconds before a locked field is mentioned again
+    field_clock: float
+    field_share: float
+    field_at: int       // the field stood in, or -1
+    scene: ptr          // *Scenery: the mills, the village, the pond
+    meadow: ptr         // *Meadow: the short grass near the farmer, or null
+    motes: ptr          // *Motes: the dust and pollen in the air round him
+    loading: ptr        // *Loading: the screen while the farm is built
+    load_stage: int     // the next part to build (load_step)
+    loaded: bool        // all built: the game runs
+    dressing: ptr       // *Dressing: the gates, laundry, smoke and vane, or null
+    tractor: ptr        // *Machine, once bought
+    combine: ptr
+    driving: ptr        // *Machine being driven, or null
+    tractor_use: ptr    // *Action: climb into the tractor
+    combine_use: ptr
+    cam_mode: int       // in a machine: 0 chase, 1 cab, 2 high (V)
+    cam_at: Vec3        // the chase camera's place, smoothed
+    unload_wait: float
+    engine: ptr         // *Engine
+    life: ptr           // *Life: the animals and the wildlife
+    voice_clock: float  // seconds to the next cluck or moo heard
+    day: ptr            // *Daytime: the clock, the lamps, the weather
+    bed: ptr            // *Action: sleep
+    earned_at_dawn: float
+    fishing: ptr        // *Fishing
+    fish_use: ptr       // *Action: fish from the jetty's end
+    finale: ptr         // *Finale: the bell and the crown
+    bell_use: ptr       // *Action: ring the Big Harvest bell
+    base: ptr           // *Baseline: the scene as made, for saves
+    save_clock: float
+    played: float       // seconds played before this run (a save's)
+    photo: bool         // P: no HUD, no tool
+    music: bool         // M
+    tip_step: int       // the tutorial's step, 5 when done
+    tip_clock: float
+    won: bool
+    scripted: bool      // a run with no keyboard (AE3D_FRAMES)
+    avatar: ptr         // *Avatar: the farmer seen from outside
+    third: bool         // V on foot: the third-person camera
+    third_at: Vec3      // its place, smoothed
+    was_night: bool
+    hour: float
+    time: float
+    demo: int
+    gather_acc: float
+    pop_wait: float
+    pouring: float
+    coins_left: int
+    coin_wait: float
+    prompt: ptr         // *Prompt: what the HUD offers this frame (offer)
+    plan: ptr           // *DemoPlan: what AMBERWICK_DEMO does, or null (farm.demos)
+}
+
+// What the HUD offers: the key in its square, what it does, what it pays
+// or costs, and how far a held use has got.
+struct Prompt {
+    key: string
+    label: string
+    price: string
+    hold: float
+}
+
+// The offer, cleared for a new frame.
+prompt_clear(f: *Farm) {
+    if f.prompt == null { f.prompt = heap.new(Prompt) as ptr }
+    p = f.prompt as *Prompt
+    p.key = ""
+    p.label = ""
+    p.price = ""
+    p.hold = 0.0
+}
+
+// This frame's offer, for its block to say what it has.
+offer(f: *Farm) -> *Prompt {
+    if f.prompt == null { prompt_clear(f) }
+    return f.prompt as *Prompt
+}
+
+keycap(_ctx: ptr, k: string) { (_ctx as *Prompt).key = k }
+action(_ctx: ptr, words: string) { (_ctx as *Prompt).label = words }
+worth(_ctx: ptr, words: string) { (_ctx as *Prompt).price = words }
+held_for(_ctx: ptr, share: float) { (_ctx as *Prompt).hold = share }
+
+// Nothing offered (a menu is open, or the rod is out).
+withdraw(f: *Farm) { (offer(f)).label = "" }
+
+// Where the farmer is: the machine he drives, his feet, or (flying) the
+// camera.
+farmer_at(f: *Farm, e: *Engine) -> Vec3 {
+    if f.driving != null { return machines.position(f.driving as *Machine) }
+    if f.player != null { return player.feet(f.player as *Player) }
+    return engine.engine_camera(e).position
+}
+
+// Low quality chosen in the settings, or AMBERWICK_LOW=1.
+is_low(f: *Farm) -> bool {
+    return screens.low_quality(f.screens as *Screens) || core.env_int("AMBERWICK_LOW", 0) != 0
+}
+
+// The settings read into the game: volume, music, the mouse, quality.
+settings(f: *Farm, e: *Engine) {
+    sc = f.screens as *Screens
+    sound.set_volume(f.sounds as *Sounds, screens.volume(sc))
+    f.music = screens.music_on(sc)
+    if f.player != null { (f.player as *Player).sensitivity = screens.sensitivity(sc) }
+    low = is_low(f)
+    // Low quality (the original's: less of everything the eye will not miss):
+    // the engine's own LOW preset (no bloom, occlusion, fog volumes or MSAA,
+    // a smaller render), shadows 80 m out, the crops' cheaper shapes at 0.65
+    // of the distance, no short grass, cloud shadows, chimney smoke or motes,
+    // half the cut bits, and no animals stepping out of a machine's way.
+    if f.meadow != null { meadow.set_on(f.meadow as *Meadow, e, !low) }
+    if f.dressing != null { dressing.set_low(f.dressing as *Dressing, low) }
+    harvest.set_low(low)
+    if low {
+        _q = engine.quality(e, engine.QUALITY_LOW)
+        engine.engine_set_shadow_distance(e, 80.0)
+        crops.apply_lod_scale(f.fields, 0.65)
+        engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.0)
+    } else {
+        _q = engine.quality(e, engine.QUALITY_HIGH)
+        engine.engine_set_shadow_distance(e, core.env_float("AMBERWICK_SHADOW_DISTANCE", 160.0))
+        crops.apply_lod_scale(f.fields, 1.0)
+        engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.35)
+    }
+}
+
