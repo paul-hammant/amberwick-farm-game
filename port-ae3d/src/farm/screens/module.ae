@@ -1,4 +1,5 @@
-// farm.screens: the shop, the skill tree and the farm journal, as the
+// farm.screens: the title, the pause menu and its settings, how to play,
+// the win screen, the shop, the skill tree and the farm journal, as the
 // engine's menus (ae3d.menu, docs/menu-scroll.md). Each is a list in a
 // panel whose rows the game draws itself: a shop row its name, what it
 // does and its price (or why not yet); a skill its branch's colour, what it
@@ -28,6 +29,36 @@ struct Screens {
     journal: ptr
     journal_list: ptr
     journal_close: int
+    title: ptr                 // *Menu: New Game, Continue, How to play, Quit
+    title_new: int
+    title_continue: int
+    title_how: int
+    title_quit: int
+    how: ptr
+    how_back: int
+    pause: ptr
+    pause_resume: int
+    pause_settings: int
+    pause_how: int
+    pause_save: int
+    pause_quit: int
+    settings: ptr
+    set_volume: int
+    set_music: int
+    set_sensitivity: int
+    set_quality: int
+    set_fps: int
+    set_back: int
+    win: ptr
+    win_words: int
+    win_more: int
+    win_keep: int
+    // what the frame's clicks asked for
+    want_new: bool
+    want_continue: bool
+    want_quit: bool
+    want_save: bool
+    settings_changed: bool
     bought: int                // the shop row bought this frame, or -1
     learnt: int                // the skill row learnt this frame, or -1
     refused: string            // why a click bought nothing, or ""
@@ -280,8 +311,109 @@ screens(e: *Engine, l: *Ledger) -> *Screens {
     menu.row_height(sc.journal_list as *Scroll, rules.goal_count(), 30.0)
     sc.journal_close = menu.button(journal, "Close", hud.CENTRE, 0.0, 252.0, 200.0, 36.0)
     sc.journal = journal as ptr
+
+    title = menu.menu_new("title")
+    menu.set_closable(title, false)
+    menu.set_panel(title, hud.CENTRE, 0.0, 40.0, 420.0, 330.0)
+    _t1 = menu.label(title, "AMBERWICK FARM", hud.CENTRE, 0.0, 0.0 - 70.0, 380.0, 40.0)
+    _t2 = menu.label(title, "a harvest in the golden valley", hud.CENTRE, 0.0, 0.0 - 34.0, 380.0, 24.0)
+    sc.title_new = menu.button(title, "New Game", hud.CENTRE, 0.0, 14.0, 260.0, 38.0)
+    sc.title_continue = menu.button(title, "Continue", hud.CENTRE, 0.0, 60.0, 260.0, 38.0)
+    sc.title_how = menu.button(title, "How to play", hud.CENTRE, 0.0, 106.0, 260.0, 38.0)
+    sc.title_quit = menu.button(title, "Quit", hud.CENTRE, 0.0, 152.0, 260.0, 38.0)
+    sc.title = title as ptr
+
+    how = menu.menu_new("how to play")
+    menu.set_panel(how, hud.CENTRE, 0.0, 0.0, 600.0, 470.0)
+    y = 0.0 - 200.0
+    _h0 = menu.label(how, "HOW TO PLAY", hud.CENTRE, 0.0, y, 560.0, 30.0)
+    y = y + 40.0
+    k = 0
+    while k < 9 {
+        _h = menu.label(how, how_line(k), hud.CENTRE, 0.0, y, 560.0, 26.0)
+        y = y + 34.0
+        k = k + 1
+    }
+    sc.how_back = menu.button(how, "Back", hud.CENTRE, 0.0, 200.0, 200.0, 36.0)
+    sc.how = how as ptr
+
+    pause = menu.menu_new("pause")
+    menu.set_panel(pause, hud.CENTRE, 0.0, 0.0, 340.0, 330.0)
+    _p = menu.label(pause, "PAUSED", hud.CENTRE, 0.0, 0.0 - 130.0, 300.0, 30.0)
+    sc.pause_resume = menu.button(pause, "Resume", hud.CENTRE, 0.0, 0.0 - 80.0, 240.0, 36.0)
+    sc.pause_settings = menu.button(pause, "Settings", hud.CENTRE, 0.0, 0.0 - 36.0, 240.0, 36.0)
+    sc.pause_how = menu.button(pause, "How to play", hud.CENTRE, 0.0, 8.0, 240.0, 36.0)
+    sc.pause_save = menu.button(pause, "Save now", hud.CENTRE, 0.0, 52.0, 240.0, 36.0)
+    sc.pause_quit = menu.button(pause, "Save and quit", hud.CENTRE, 0.0, 96.0, 240.0, 36.0)
+    sc.pause = pause as ptr
+
+    st = menu.menu_new("settings")
+    menu.set_panel(st, hud.CENTRE, 0.0, 0.0, 420.0, 360.0)
+    _s = menu.label(st, "SETTINGS", hud.CENTRE, 0.0, 0.0 - 150.0, 380.0, 30.0)
+    sc.set_volume = menu.slider(st, "Volume", hud.CENTRE, 0.0, 0.0 - 104.0, 360.0, 34.0, 0.0, 1.0, 1.0, 0.1)
+    sc.set_music = menu.toggle(st, "Music (M)", hud.CENTRE, 0.0, 0.0 - 62.0, 360.0, 34.0, true)
+    sc.set_sensitivity = menu.slider(st, "Mouse sensitivity", hud.CENTRE, 0.0, 0.0 - 20.0, 360.0, 34.0, 0.2, 2.0, 1.0, 0.1)
+    sc.set_quality = menu.choice(st, "Quality", hud.CENTRE, 0.0, 22.0, 360.0, 34.0, "High|Low", 0)
+    sc.set_fps = menu.toggle(st, "Frame rate", hud.CENTRE, 0.0, 64.0, 360.0, 34.0, false)
+    sc.set_back = menu.button(st, "Back", hud.CENTRE, 0.0, 130.0, 200.0, 36.0)
+    sc.settings = st as ptr
+
+    win = menu.menu_new("the crown")
+    menu.set_panel(win, hud.CENTRE, 0.0, 0.0, 520.0, 360.0)
+    _w = menu.label(win, "THE HARVEST CROWN", hud.CENTRE, 0.0, 0.0 - 140.0, 480.0, 34.0)
+    _w2 = menu.label(win, "Amberwick Farm is the best in the valley.", hud.CENTRE, 0.0, 0.0 - 100.0, 480.0, 26.0)
+    sc.win_words = menu.label(win, "", hud.CENTRE, 0.0, 0.0 - 56.0, 480.0, 26.0)
+    sc.win_more = menu.label(win, "", hud.CENTRE, 0.0, 0.0 - 22.0, 480.0, 26.0)
+    sc.win_keep = menu.button(win, "Keep playing", hud.CENTRE, 0.0, 120.0, 240.0, 38.0)
+    sc.win = win as ptr
     return sc
 }
+
+how_line(k: int) -> string {
+    match k {
+        0 -> { return "Click to take the mouse; Esc lets it go, and again pauses" }
+        1 -> { return "W A S D walk, Shift runs, Space jumps, arrows turn" }
+        2 -> { return "Left button swings the scythe through the crop" }
+        3 -> { return "Hold the right button to gather the loose grain" }
+        4 -> { return "E uses: sell at the trailer, the shop at the stall, signs, animals" }
+        5 -> { return "In a machine: W S drive, A D steer, Space brakes, V camera" }
+        6 -> { return "Tab skill tree, J journal, T time of day, P photo mode, M music" }
+        7 -> { return "Sleep in the farmhouse bed at night to grow the fields back" }
+        _ -> { return "The miller's orders pay a bonus if filled in time" }
+    }
+}
+
+// The title, over the farm, at the start; Continue only when there is a save.
+open_title(sc: *Screens, e: *Engine, can_continue: bool) {
+    menus = engine.engine_menus(e)
+    menu.push(menus, sc.title as *Menu)
+    if !can_continue { menu.set_label(sc.title as *Menu, sc.title_continue, "Continue (no save yet)") }
+    menu.set_focus(sc.title as *Menu, sc.title_new)
+}
+
+open_pause(sc: *Screens, e: *Engine) {
+    menus = engine.engine_menus(e)
+    if menu.is_open(menus) { return }
+    menu.push(menus, sc.pause as *Menu)
+    menu.set_focus(sc.pause as *Menu, sc.pause_resume)
+}
+
+// The crown won: the farm's numbers.
+open_win(sc: *Screens, e: *Engine, l: *Ledger, minutes: int) {
+    menus = engine.engine_menus(e)
+    menu.set_label(sc.win as *Menu, sc.win_words, "Earned $${rules.dollars(l.earned)} in ${l.day} days, ${minutes} minutes played")
+    menu.set_label(sc.win as *Menu, sc.win_more, "${l.cut} plants cut, ${l.golden_cut} golden ears, level ${l.level}")
+    menu.push(menus, sc.win as *Menu)
+    menu.set_focus(sc.win as *Menu, sc.win_keep)
+}
+
+// The settings' values, read by the game.
+volume(sc: *Screens) -> float { return menu.value(sc.settings as *Menu, sc.set_volume) }
+music_on(sc: *Screens) -> bool { return menu.on(sc.settings as *Menu, sc.set_music) }
+set_music_on(sc: *Screens, on: bool) { menu.set_on(sc.settings as *Menu, sc.set_music, on) }
+sensitivity(sc: *Screens) -> float { return menu.value(sc.settings as *Menu, sc.set_sensitivity) }
+low_quality(sc: *Screens) -> bool { return menu.choice_index(sc.settings as *Menu, sc.set_quality) == 1 }
+show_fps(sc: *Screens) -> bool { return menu.on(sc.settings as *Menu, sc.set_fps) }
 
 // ── Opening and reading them ───────────────────────────────────────────
 
@@ -306,6 +438,43 @@ update(sc: *Screens, e: *Engine) {
     sc.bought = 0 - 1
     sc.learnt = 0 - 1
     sc.refused = ""
+    sc.want_new = false
+    sc.want_continue = false
+    sc.want_quit = false
+    sc.want_save = false
+    sc.settings_changed = false
+    title = sc.title as *Menu
+    if menu.activated(title, sc.title_new) {
+        _t = menu.pop(menus)
+        sc.want_new = true
+    }
+    if menu.activated(title, sc.title_continue) {
+        _c = menu.pop(menus)
+        sc.want_continue = true
+    }
+    if menu.activated(title, sc.title_how) || menu.activated(sc.pause as *Menu, sc.pause_how) {
+        menu.push(menus, sc.how as *Menu)
+        menu.set_focus(sc.how as *Menu, sc.how_back)
+    }
+    if menu.activated(title, sc.title_quit) { sc.want_quit = true }
+    if menu.activated(sc.how as *Menu, sc.how_back) { _h = menu.pop(menus) }
+    pm = sc.pause as *Menu
+    if menu.activated(pm, sc.pause_resume) { _r = menu.pop(menus) }
+    if menu.activated(pm, sc.pause_settings) {
+        menu.push(menus, sc.settings as *Menu)
+        menu.set_focus(sc.settings as *Menu, sc.set_volume)
+    }
+    if menu.activated(pm, sc.pause_save) { sc.want_save = true }
+    if menu.activated(pm, sc.pause_quit) {
+        sc.want_save = true
+        sc.want_quit = true
+    }
+    st = sc.settings as *Menu
+    if menu.changed(st, sc.set_volume) || menu.changed(st, sc.set_music) || menu.changed(st, sc.set_sensitivity) || menu.changed(st, sc.set_quality) || menu.changed(st, sc.set_fps) {
+        sc.settings_changed = true
+    }
+    if menu.activated(st, sc.set_back) { _b = menu.pop(menus) }
+    if menu.activated(sc.win as *Menu, sc.win_keep) { _w = menu.pop(menus) }
     picked = menu.picked(sc.shop_list as *Scroll)
     if picked >= 0 {
         why = rules.buy(l, picked)

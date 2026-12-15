@@ -1,0 +1,244 @@
+// farm.fishing: fishing from the end of the jetty, after the original's
+// src/life/fishing.js and src/hud/fishing.js. With the Fishing Rod bought,
+// E at the jetty's end takes it up. Click to cast: the bobber lands out on
+// the water. Wait: when it goes under, click fast (a click before is "too
+// early", a click too late and it got away). Then a marker slides along a
+// bar: click to stop it in the green zone and the fish is landed. Perch
+// ($30) are common, trout ($60) and carp ($90) less so, and the golden koi
+// ($400) is rare, with a tiny zone and a fast marker. Fish bite sooner in
+// rain. Each goes in the sack.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.loader
+import ae3d.hud
+import ae3d.hudvg
+import ae3d.platform
+import ae3d.wakes
+import ae3d.wakes (Wakes)
+import farm.land
+import farm.rules
+import farm.rules (Ledger)
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+
+const IDLE = 0                 // not fishing
+const READY = 1                // rod up: click to cast
+const WAITING = 2              // the bobber out, nothing yet
+const BITE = 3                 // it went under: click now
+const REELING = 4              // the marker slides: click in the zone
+const DONE = 5                 // a line said, then ready again
+
+var g_seed = 777
+
+rnd() -> float {
+    g_seed = (g_seed * 1103515245 + 12345) & 2147483647
+    return (g_seed as float) / 2147483648.0
+}
+
+struct Fishing {
+    state: int
+    clock: float               // seconds in the state
+    wait: float                // seconds until a bite
+    fish: int                  // rules' good: PERCH, TROUT, CARP, KOI
+    marker: float              // 0..1 along the bar
+    speed: float               // the marker's, bar lengths a second
+    zone_at: float             // the green zone's middle, 0..1
+    zone: float                // its width
+    bobber: ptr                // *Model
+    bob_at: Vec3
+    words: string              // what was said last
+}
+
+fishing(e: *Engine) -> *Fishing {
+    f = heap.new(Fishing)
+    f.state = IDLE
+    m = loader.sphere(0.07, 10, 8)
+    core.model_matte(m, 0.9, 0.15, 0.1)
+    core.model_set_emissive(m, 1.0, 0.3, 0.2, 0.3)
+    core.model_set_position(m, 0.0, 0.0 - 50.0, 0.0)
+    engine.engine_add_model(e, m)
+    f.bobber = m as ptr
+    f.words = ""
+    return f
+}
+
+// The jetty's end: where fishing is done from.
+spot() -> Vec3 {
+    return core.vec3(land.JETTY_BX, land.JETTY_Y + 0.2, land.JETTY_BZ)
+}
+
+active(f: *Fishing) -> bool { return f.state != IDLE }
+
+start(f: *Fishing) {
+    f.state = READY
+    f.clock = 0.0
+    f.words = "Click to cast"
+}
+
+stop(f: *Fishing) {
+    f.state = IDLE
+    core.model_set_position(f.bobber as *Model, 0.0, 0.0 - 50.0, 0.0)
+}
+
+pick_fish(f: *Fishing) {
+    r = rnd()
+    f.fish = rules.PERCH
+    f.speed = 0.7
+    f.zone = 0.26
+    if r > 0.55 {
+        f.fish = rules.TROUT
+        f.speed = 0.95
+        f.zone = 0.2
+    }
+    if r > 0.82 {
+        f.fish = rules.CARP
+        f.speed = 1.15
+        f.zone = 0.16
+    }
+    if r > 0.97 {
+        f.fish = rules.KOI
+        f.speed = 1.8
+        f.zone = 0.07
+    }
+    f.zone_at = 0.2 + rnd() * 0.6
+}
+
+// A frame: `click` the left button went down this frame, `look` which way
+// the farmer looks (the cast goes that way), `raining` bites come sooner.
+// What was caught (rules' good), or -1.
+step(f: *Fishing, delta: float, click: bool, look: Vec3, raining: bool, wk: ptr, l: *Ledger) -> int {
+    if f.state == IDLE { return 0 - 1 }
+    f.clock = f.clock + delta
+    b = f.bobber as *Model
+    if f.state == READY || f.state == DONE {
+        if f.state == DONE && f.clock > 2.0 { f.words = "Click to cast" }
+        if click {
+            at = spot()
+            fx = look.x
+            fz = look.z
+            n = fx * fx + fz * fz
+            if n < 0.01 {
+                fx = 0.0 - 0.6
+                fz = 0.8
+            }
+            d = 7.0 + rnd() * 3.0
+            ln = 1.0 / (fx * fx + fz * fz)
+            f.bob_at = core.vec3(at.x + fx * d * ln, land.WATER_Y + 0.02, at.z + fz * d * ln)
+            core.model_set_position(b, f.bob_at.x, f.bob_at.y, f.bob_at.z)
+            if wk != null { wakes.wakes_splash(wk as *Wakes, f.bob_at.x, f.bob_at.z, 0.15, 2.0) }
+            f.state = WAITING
+            f.clock = 0.0
+            f.wait = 2.0 + rnd() * 6.0
+            if raining { f.wait = f.wait * 0.6 }
+            f.words = "Wait for it..."
+        }
+        return 0 - 1
+    }
+    if f.state == WAITING {
+        // the bobber rides the ripples
+        core.model_set_position(b, f.bob_at.x, f.bob_at.y + 0.02 * sin(f.clock * 3.0), f.bob_at.z)
+        if click {
+            f.state = DONE
+            f.clock = 0.0
+            f.words = "Too early - it swam off"
+            core.model_set_position(b, 0.0, 0.0 - 50.0, 0.0)
+            return 0 - 1
+        }
+        if f.clock >= f.wait {
+            f.state = BITE
+            f.clock = 0.0
+            f.words = "A bite! Click!"
+            if wk != null { wakes.wakes_splash(wk as *Wakes, f.bob_at.x, f.bob_at.z, 0.12, 2.5) }
+        }
+        return 0 - 1
+    }
+    if f.state == BITE {
+        core.model_set_position(b, f.bob_at.x, f.bob_at.y - 0.12, f.bob_at.z)
+        if click {
+            pick_fish(f)
+            f.state = REELING
+            f.clock = 0.0
+            f.marker = 0.0
+            f.words = "Stop it in the green"
+            return 0 - 1
+        }
+        if f.clock > 0.8 {
+            f.state = DONE
+            f.clock = 0.0
+            f.words = "It got away"
+            core.model_set_position(b, 0.0, 0.0 - 50.0, 0.0)
+        }
+        return 0 - 1
+    }
+    // reeling: the marker slides to and fro
+    t = f.clock * f.speed
+    whole = (t / 2.0) as int
+    phase = t - (whole as float) * 2.0
+    f.marker = phase
+    if phase > 1.0 { f.marker = 2.0 - phase }
+    if click {
+        core.model_set_position(b, 0.0, 0.0 - 50.0, 0.0)
+        f.state = DONE
+        f.clock = 0.0
+        d = f.marker - f.zone_at
+        if d < 0.0 { d = 0.0 - d }
+        if d <= f.zone * 0.5 {
+            rules.add_good(l, f.fish, 1)
+            if f.fish == rules.KOI { l.koi = l.koi + 1 }
+            f.words = "Caught a ${rules.good_name(f.fish)}!  +$${rules.dollars(rules.good_price(l, f.fish))}"
+            return f.fish
+        }
+        f.words = "It got away"
+        return 0 - 1
+    }
+    if f.clock > 8.0 {
+        f.state = DONE
+        f.clock = 0.0
+        f.words = "It got away"
+        core.model_set_position(b, 0.0, 0.0 - 50.0, 0.0)
+    }
+    return 0 - 1
+}
+
+// The fishing's words and, while reeling, the bar.
+draw(f: *Fishing, e: *Engine) {
+    if f.state == IDLE { return }
+    ui = engine.engine_hud(e)
+    k = hud.scale(ui)
+    win = engine.engine_window(e)
+    sw = (platform.window_fb_width(win) as float) / k
+    sh = (platform.window_fb_height(win) as float) / k
+    w = hud.measure_width(ui, f.words, 18.0 * k) / k + 40.0
+    reeling = f.state == REELING
+    zone_x = f.zone_at - f.zone * 0.5
+    zone_w = f.zone
+    marker = f.marker
+    gold = f.fish == rules.KOI
+    hudvg.draw(ui) {
+        group() {
+            scale(k, k)
+            panel(sw * 0.5 - w * 0.5, sh * 0.30, w, 36.0) {
+                radius(18.0)
+                fill(hud.rgba(0.06, 0.08, 0.10, 0.7))
+                text(w * 0.5, 18.0, 18.0, f.words) { centre() colour(hud.rgba(0.92, 0.97, 1.0, 1.0)) }
+            }
+            if reeling {
+                panel(sw * 0.5 - 180.0, sh * 0.30 + 50.0, 360.0, 22.0) {
+                    radius(11.0)
+                    fill(hud.rgba(0.06, 0.08, 0.10, 0.75))
+                    stroke(1.0, hud.rgba(1.0, 1.0, 1.0, 0.3))
+                    panel(10.0 + zone_x * 340.0, 3.0, zone_w * 340.0, 16.0) {
+                        radius(4.0)
+                        if gold { fill(hud.rgba(1.0, 0.80, 0.25, 0.95)) } else { fill(hud.rgba(0.35, 0.80, 0.35, 0.95)) }
+                    }
+                    panel(10.0 + marker * 340.0 - 2.0, 0.0 - 3.0, 4.0, 28.0) {
+                        radius(2.0)
+                        fill(hud.rgba(1.0, 1.0, 1.0, 1.0))
+                    }
+                }
+            }
+        }
+    }
+}

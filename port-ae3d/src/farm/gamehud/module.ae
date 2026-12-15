@@ -38,6 +38,9 @@ struct GameHud {
     machine_title: string      // the machine's load bar: "TRAILER", or "" for none
     machine_load: int
     machine_cap: int
+    order_text: string         // the miller's order, "" for none
+    tip_key: string            // the tutorial's: its key and words, "" for none
+    tip_text: string
     time_text: string          // "Day 3  16:30"
     fade: float                // 0 clear .. 1 black: sleep
 }
@@ -62,6 +65,9 @@ game_hud() -> *GameHud {
     g.machine_load = 0
     g.machine_cap = 1
     g.time_text = ""
+    g.order_text = ""
+    g.tip_key = ""
+    g.tip_text = ""
     g.fade = 0.0
     return g
 }
@@ -92,6 +98,17 @@ time(g: *GameHud, text: string) {
 }
 
 fade(g: *GameHud, alpha: float) { g.fade = alpha }
+
+order(g: *GameHud, text: string) {
+    if text != g.order_text { g.order_text = string.copy(text) }
+}
+
+tip(g: *GameHud, key: string, text: string) {
+    if text != g.tip_text {
+        g.tip_text = string.copy(text)
+        g.tip_key = string.copy(key)
+    }
+}
 
 // While driving: the trailer's or the tank's load.
 machine(g: *GameHud, title: string, load: int, cap: int) {
@@ -325,6 +342,31 @@ draw(g: *GameHud, e: *Engine, l: *Ledger, prompt_key: string, prompt_label: stri
                     text(banner_w * 0.5, 16.0, 11.0, g.banner_head) { centre() colour(hud.rgba(1.0, 0.82, 0.40, banner_alpha)) }
                     text(banner_w * 0.5, 40.0, 30.0, g.banner_title) { centre() colour(hud.rgba(1.0, 0.95, 0.80, banner_alpha)) }
                     text(banner_w * 0.5, 68.0, 16.0, g.banner_words) { centre() colour(hud.rgba(0.95, 0.85, 0.65, banner_alpha)) }
+                }
+            }
+            // the miller's order, under the field
+            if g.order_text != "" {
+                ow = hud.measure_width(ui, g.order_text, 13.0 * k) / k + 28.0
+                panel(sw - 18.0 - ow, 92.0, ow, 26.0) {
+                    radius(13.0)
+                    fill(hud.rgba(0.20, 0.13, 0.05, 0.72))
+                    stroke(1.0, hud.rgba(1.0, 0.82, 0.40, 0.5))
+                    text(14.0, 6.0, 13.0, g.order_text) { colour(hud.rgba(1.0, 0.90, 0.68, 1.0)) }
+                }
+            }
+            // the tutorial's tip, under the toast
+            if g.tip_text != "" {
+                tw = hud.measure_width(ui, g.tip_text, 15.0 * k) / k + 66.0
+                panel(sw * 0.5 - tw * 0.5, 76.0, tw, 30.0) {
+                    radius(15.0)
+                    fill(hud.rgba(0.05, 0.10, 0.12, 0.62))
+                    stroke(1.0, hud.rgba(0.6, 0.9, 1.0, 0.4))
+                    panel(8.0, 5.0, 40.0, 20.0) {
+                        radius(4.0)
+                        fill(hud.rgba(0.85, 0.95, 1.0, 0.95))
+                        text(20.0, 10.0, 11.0, g.tip_key) { centre() colour(hud.rgba(0.08, 0.12, 0.15, 1.0)) }
+                    }
+                    text(56.0, 7.0, 15.0, g.tip_text) { colour(hud.rgba(0.88, 0.96, 1.0, 1.0)) }
                 }
             }
             // asleep: the screen fades to black and back

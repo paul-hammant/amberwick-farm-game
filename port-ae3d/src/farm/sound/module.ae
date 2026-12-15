@@ -26,6 +26,11 @@ struct Sounds {
     caw: ptr
     rain: ptr
     thunder: ptr
+    music: ptr
+    bass: ptr
+    music_clock: float
+    music_step: int
+    volume: float
     pop_up: float          // the gather pops climb while gathering
 }
 
@@ -40,6 +45,10 @@ sounds(e: *Engine) -> *Sounds {
         }
         bus("ui") {
             reverb(0.5, 0.4, 0.18)
+        }
+        bus("music") {
+            reverb(0.8, 0.5, 0.35)
+            delay(0.375, 0.3, 0.25)
         }
         master() {
             limiter(0.0 - 1.0)
@@ -160,6 +169,22 @@ sounds(e: *Engine) -> *Sounds {
         drive(1.6, 0.5)
         gain(0.5)
     } as ptr
+    // the calm music: a soft plucked melody over a slow bass, in G major's
+    // pentatonic, M turns it off
+    s.music = synth.voice(m, "music") {
+        triangle(392.0)
+        sine(784.0, 0.25)
+        lowpass(2200.0)
+        adsr(0.01, 0.5, 0.15, 0.6)
+        gain(0.07)
+    } as ptr
+    s.bass = synth.voice(m, "music") {
+        sine(98.0)
+        triangle(196.0, 0.2)
+        adsr(0.05, 1.2, 0.3, 1.0)
+        gain(0.06)
+    } as ptr
+    s.volume = 1.0
     s.mixer = m as ptr
     s.player = synth.play(e, m) as ptr
     s.pop_up = 1.0
@@ -232,3 +257,65 @@ rain(s: *Sounds, level: float, indoors: bool) {
     if indoors { synth.set(v, "muffle", 700.0) } else { synth.set(v, "muffle", 6000.0) }
 }
 thunder(s: *Sounds) { synth.trigger(s.thunder as *SynthVoice, 2.0) }
+
+// The melody's notes, as ratios of G (392 Hz): a pentatonic tune of
+// sixteen steps, 0 a rest.
+melody(k: int) -> float {
+    step = k % 16
+    match step {
+        0 -> { return 1.0 }
+        1 -> { return 0.0 }
+        2 -> { return 1.25 }
+        3 -> { return 1.5 }
+        4 -> { return 1.333 }
+        5 -> { return 0.0 }
+        6 -> { return 1.125 }
+        7 -> { return 1.0 }
+        8 -> { return 0.84 }
+        9 -> { return 0.0 }
+        10 -> { return 1.0 }
+        11 -> { return 1.125 }
+        12 -> { return 1.25 }
+        13 -> { return 0.0 }
+        14 -> { return 1.125 }
+        _ -> { return 0.0 }
+    }
+}
+
+bass_note(k: int) -> float {
+    bar = (k / 4) % 4
+    match bar {
+        0 -> { return 1.0 }
+        1 -> { return 0.84 }
+        2 -> { return 0.667 }
+        _ -> { return 0.75 }
+    }
+}
+
+// The music a frame on: a note every 0.42 s while `on`.
+music(s: *Sounds, delta: float, on: bool) {
+    if !on { return }
+    s.music_clock = s.music_clock - delta
+    if s.music_clock > 0.0 { return }
+    s.music_clock = 0.42
+    note = melody(s.music_step)
+    if note > 0.0 {
+        synth.set_pitch(s.music as *SynthVoice, note)
+        synth.trigger(s.music as *SynthVoice, 0.12)
+    }
+    if s.music_step % 4 == 0 {
+        synth.set_pitch(s.bass as *SynthVoice, bass_note(s.music_step))
+        synth.trigger(s.bass as *SynthVoice, 0.8)
+    }
+    s.music_step = s.music_step + 1
+}
+
+// Every bus at `v` (0..1) of its level.
+set_volume(s: *Sounds, v: float) {
+    s.volume = v
+    m = s.mixer as *SynthMixer
+    synth.set_bus_volume(m, "ambience", v)
+    synth.set_bus_volume(m, "world", v)
+    synth.set_bus_volume(m, "ui", v)
+    synth.set_bus_volume(m, "music", v)
+}

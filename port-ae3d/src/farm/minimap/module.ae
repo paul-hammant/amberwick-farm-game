@@ -1,0 +1,129 @@
+// farm.minimap: the round map in the bottom-right corner (ae3d.hudvg),
+// north up, the farm laid out on it as it stands: the six fields in their
+// crops' colours (faded while for sale), the lanes' yard, the pond, the
+// buildings, the paddock and the pasture, the machines, the dog, the eggs
+// lying, the crows when they are down, and the farmer an arrow turning
+// with him.
+
+import ae3d.core
+import ae3d.engine
+import ae3d.hud
+import ae3d.hudvg
+import ae3d.platform
+import farm.rules
+import farm.rules (Ledger)
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+
+const RADIUS = 82.0            // points
+const SCALE = 1.75             // metres a point
+
+struct Marks {
+    me: Vec3
+    yaw: float                 // the farmer's heading: 0 along -z, growing to the left
+    tractor: Vec3              // or far away
+    combine: Vec3
+    dog: Vec3
+    crows: Vec3
+    crows_down: bool
+    eggs: ptr                  // float[n * 3]: x, z, 1 lying
+    egg_count: int
+}
+
+crop_colour(c: int, owned: bool) -> Vec4 {
+    a = 0.95
+    if !owned { a = 0.35 }
+    match c {
+        0 -> { return hud.rgba(0.86, 0.66, 0.24, a) }
+        1 -> { return hud.rgba(0.85, 0.80, 0.55, a) }
+        2 -> { return hud.rgba(0.95, 0.78, 0.15, a) }
+        3 -> { return hud.rgba(0.55, 0.70, 0.25, a) }
+        4 -> { return hud.rgba(0.90, 0.50, 0.15, a) }
+        _ -> { return hud.rgba(0.62, 0.45, 0.80, a) }
+    }
+}
+
+draw(e: *Engine, l: *Ledger, m: Marks) {
+    ui = engine.engine_hud(e)
+    k = hud.scale(ui)
+    win = engine.engine_window(e)
+    sw = (platform.window_fb_width(win) as float) / k
+    sh = (platform.window_fb_height(win) as float) / k
+    cx = sw - RADIUS - 22.0
+    cy = sh - RADIUS - 22.0
+    s = 1.0 / SCALE
+    arrow_a = 0.0 - m.yaw
+    hudvg.draw(ui) {
+        group() {
+            scale(k, k)
+            circle(cx, cy, RADIUS + 3.0) { fill(hud.rgba(0.08, 0.07, 0.05, 0.7)) }
+            panel(cx - RADIUS, cy - RADIUS, RADIUS * 2.0, RADIUS * 2.0) {
+                radius(RADIUS)
+                fill(hud.rgba(0.34, 0.46, 0.20, 0.92))
+                clip()
+                // the fields
+                i = 0
+                while i < rules.field_count() {
+                    x0 = rules.field_rect(i, 0)
+                    z0 = rules.field_rect(i, 1)
+                    x1 = rules.field_rect(i, 2)
+                    z1 = rules.field_rect(i, 3)
+                    panel(RADIUS + x0 * s, RADIUS + z0 * s, (x1 - x0) * s, (z1 - z0) * s) {
+                        radius(1.5)
+                        fill(crop_colour(rules.field_crop(i), rules.field_owned(l, i)))
+                    }
+                    i = i + 1
+                }
+                // the yard, the pasture and the paddock
+                panel(RADIUS - 31.0 * s, RADIUS - 27.0 * s, 62.0 * s, 54.0 * s) { radius(2.0) fill(hud.rgba(0.62, 0.52, 0.36, 0.95)) }
+                panel(RADIUS - 36.0 * s, RADIUS + 62.0 * s, 36.0 * s, 34.0 * s) { radius(1.0) fill(hud.rgba(0.40, 0.55, 0.24, 1.0)) stroke(0.8, hud.rgba(0.45, 0.32, 0.18, 1.0)) }
+                panel(RADIUS + 56.0 * s, RADIUS - 84.0 * s, 30.0 * s, 28.0 * s) { radius(1.0) fill(hud.rgba(0.40, 0.55, 0.24, 1.0)) stroke(0.8, hud.rgba(0.45, 0.32, 0.18, 1.0)) }
+                // the pond
+                circle(RADIUS - 70.0 * s, RADIUS + 120.0 * s, 26.0 * s) { fill(hud.rgba(0.25, 0.50, 0.62, 1.0)) }
+                // the buildings: farmhouse, barn, shed, coop, stall, windmill, windpump
+                panel(RADIUS - 24.0 * s, RADIUS - 16.5 * s, 12.0 * s, 9.0 * s) { fill(hud.rgba(0.92, 0.88, 0.80, 1.0)) }
+                panel(RADIUS + 6.0 * s, RADIUS - 17.0 * s, 16.0 * s, 12.0 * s) { fill(hud.rgba(0.75, 0.20, 0.16, 1.0)) }
+                panel(RADIUS - 30.0 * s, RADIUS + 3.0 * s, 6.0 * s, 6.0 * s) { fill(hud.rgba(0.55, 0.40, 0.28, 1.0)) }
+                panel(RADIUS - 28.0 * s, RADIUS + 15.0 * s, 6.0 * s, 6.0 * s) { fill(hud.rgba(0.70, 0.30, 0.20, 1.0)) }
+                circle(RADIUS + 120.0 * s, RADIUS - 150.0 * s, 3.0) { fill(hud.rgba(0.70, 0.40, 0.28, 1.0)) }
+                circle(RADIUS + 44.0 * s, RADIUS - 44.0 * s, 1.8) { fill(hud.rgba(0.85, 0.85, 0.80, 1.0)) }
+                // the eggs
+                if m.eggs != null {
+                    at = m.eggs as float[]
+                    q = 0
+                    while q < m.egg_count {
+                        if at[q * 3 + 2] > 0.0 {
+                            circle(RADIUS + at[q * 3] * s, RADIUS + at[q * 3 + 1] * s, 1.3) { fill(hud.rgba(1.0, 0.98, 0.9, 1.0)) }
+                        }
+                        q = q + 1
+                    }
+                }
+                // the crows, the dog, the machines
+                if m.crows_down {
+                    circle(RADIUS + m.crows.x * s, RADIUS + m.crows.z * s, 3.2) { fill(hud.rgba(0.08, 0.08, 0.1, 1.0)) stroke(1.0, hud.rgba(1.0, 0.3, 0.2, 1.0)) }
+                }
+                circle(RADIUS + m.dog.x * s, RADIUS + m.dog.z * s, 1.8) { fill(hud.rgba(0.66, 0.45, 0.24, 1.0)) }
+                circle(RADIUS + m.tractor.x * s, RADIUS + m.tractor.z * s, 2.6) { fill(hud.rgba(0.85, 0.2, 0.15, 1.0)) stroke(0.8, hud.rgba(1.0, 1.0, 1.0, 0.8)) }
+                circle(RADIUS + m.combine.x * s, RADIUS + m.combine.z * s, 3.0) { fill(hud.rgba(0.25, 0.55, 0.2, 1.0)) stroke(0.8, hud.rgba(1.0, 1.0, 1.0, 0.8)) }
+                // the farmer: an arrow along his heading
+                group() {
+                    translate(RADIUS + m.me.x * s, RADIUS + m.me.z * s)
+                    rotate(arrow_a / 6.2832)
+                    polygon() {
+                        point(0.0, 0.0 - 6.0)
+                        point(4.2, 4.5)
+                        point(0.0, 2.4)
+                        point(0.0 - 4.2, 4.5)
+                        fill(hud.rgba(1.0, 0.97, 0.88, 1.0))
+                    }
+                }
+            }
+            ring(cx, cy, RADIUS + 1.0) {
+                thickness(2.0)
+                fill(hud.rgba(1.0, 0.90, 0.65, 0.5))
+            }
+            text(cx, cy - RADIUS - 2.0, 11.0, "N") { centre() colour(hud.rgba(1.0, 0.95, 0.85, 1.0)) outline(2.0, hud.rgba(0.0, 0.0, 0.0, 0.6)) }
+        }
+    }
+}

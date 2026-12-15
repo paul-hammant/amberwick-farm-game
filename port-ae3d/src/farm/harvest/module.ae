@@ -381,6 +381,35 @@ pour(h: *Harvest, from: Vec3, to: Vec3, n: int) {
     particles.burst(em, n)
 }
 
+// The bell's golden carpet: a great fall of bits over every owned field.
+carpet(h: *Harvest, fields: ptr, l: *Ledger) {
+    n = list.size(fields)
+    j = 0
+    while j < n {
+        f = list.get_raw(fields, j) as *Field
+        if rules.field_owned(l, f.index) {
+            em = h.bits as *Emitter
+            if f.crop == rules.LAVENDER { em = h.bits_violet as *Emitter }
+            if f.crop == rules.SUNFLOWER || f.crop == rules.PUMPKIN { em = h.bits_dark as *Emitter }
+            particles.clear_path(em)
+            r = 0
+            while r < 3 {
+                c = 0
+                while c < 3 {
+                    x = f.x0 + (f.x1 - f.x0) * (0.2 + 0.3 * (c as float))
+                    z = f.z0 + (f.z1 - f.z0) * (0.2 + 0.3 * (r as float))
+                    particles.path_point(em as ptr, x, land.ground_at(x, z) + 4.0, z)
+                    c = c + 1
+                }
+                r = r + 1
+            }
+            particles.set_direction(em, core.vec3(0.0, 1.0, 0.0), 80.0)
+            particles.burst(em, 24000)
+        }
+        j = j + 1
+    }
+}
+
 // ── Picking ────────────────────────────────────────────────────────────
 
 // The ripe pumpkin in reach in front of `eye` looking `look`: its field's

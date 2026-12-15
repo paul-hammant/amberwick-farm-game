@@ -264,8 +264,45 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
   goes to bed (stand in front of it).
 - Shots: shots/w-night, w-fireflies, w-rain (a storm), w-rainbow, w-morning.
 
+## Phase 9: the rest (done)
+
+- The miller's orders (`farm.rules`): each morning from 07:00 the miller
+  asks for grain, seeds, pumpkins or eggs (whatever the farm can make), sized
+  by level (210 grain, 53 seeds, 35 pumpkins or 13 eggs at level 1), due by
+  18:00 + level/4 (never after 22:00); filled at the trailer in time it pays a
+  25-60% bonus on top of the sale (+25% with Miller's Friend); late, it goes.
+  A chip on the HUD keeps count.
+- Saves (`farm.savegame` + `ae3d.persist`): the slot `amberwick.save` holds
+  the scene and, as its game fields, the farm: the ledger, the clumps cut and
+  how long ago, the machines where they were with their loads, the farmer
+  where he stood, the hour, the cows milked, the honey. Saved every 30 s, on
+  "Save now", and on quitting; Continue (the title, or
+  `AMBERWICK_CONTINUE=1`) reads it back. tests/test_orders_saves.ae: 39
+  checks, a save round-tripped through its text.
+- Fishing (`farm.fishing`): with the rod, E at the jetty's end; click to cast,
+  wait for the bobber to go under, click fast, then stop the sliding marker in
+  the green zone. Perch, trout, carp and the rare golden koi (a tiny zone, a
+  fast marker); "too early" and "it got away". Bites come sooner in rain.
+- The Big Harvest bell (`farm.finale`): E at it, held a second, cuts every
+  ripe owned field at once with a great fall of bits over each.
+- The Harvest Crown: the crown comes down onto the barn's roof, fireworks go
+  up over the barn for 40 s, a screen of the farm's numbers ("Keep
+  playing"), and the village lets off fireworks every evening after.
+- The minimap (`farm.minimap`): round, north up, the fields in their crops'
+  colours (faded for sale), the yard, the pasture, the paddock, the pond, the
+  buildings, the eggs, the crows when down, the dog, the machines and the
+  farmer's arrow.
+- The title (New Game, Continue, How to play, Quit), the pause menu (Esc when
+  the mouse is free: Resume, Settings, How to play, Save now, Save and quit),
+  the settings (volume, music, mouse sensitivity, quality High/Low, frame
+  rate), how to play.
+- Photo mode (P: no HUD, no tool), the music loop (M), the tutorial's five
+  steps (out to the wheat, a cut, the sack, a sale, the tractor; each gives
+  way after 90 s).
+- Demos: 10 the title, 11 the pause menu, 12 fishes, 13 rings the bell, 14
+  buys the crown. `AMBERWICK_USE_LOG=1` prints what the eye is on.
+- Shots: shots/r-title, r-pause, r-fishing, r-continue, r-bell, r-crown.
+
 ## Next
 
-Phase 9: the rest (fishing, the miller's orders, the Big Harvest bell, the
-Harvest Crown and fireworks, the minimap, photo mode, title/pause/settings,
-the tutorial, saving and Continue).
+Phase 10: polish.

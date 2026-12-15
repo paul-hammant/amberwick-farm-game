@@ -1,0 +1,135 @@
+// farm.finale: the two last things the shop sells, after the original's
+// props.js and worldcore.js. The Big Harvest bell on the north-west ridge:
+// once bought, E at it rings it and every ripe field is cut at once, the
+// grain raining down into a golden carpet (farm.harvest.cut_everything and
+// a great burst of bits over each field). The Harvest Crown: the crown
+// comes down onto the barn's roof, fireworks go up over the barn, a screen
+// of the farm's numbers, and the village lets off fireworks every evening
+// after (ae3d.particles, glowing, added to the frame).
+
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.particles
+import farm.vox
+import farm.vox (VoxModel)
+import farm.land
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+
+const BELL_X = 0.0 - 96.0
+const BELL_Z = 0.0 - 120.0
+const BARN_X = 14.0
+const BARN_Z = 0.0 - 11.0
+
+var g_seed = 1999
+
+rnd() -> float {
+    g_seed = (g_seed * 1103515245 + 12345) & 2147483647
+    return (g_seed as float) / 2147483648.0
+}
+
+struct Finale {
+    crown: ptr                 // *VoxModel, kept: it comes down onto the roof
+    crown_t: float             // seconds since it began to come down, or -1
+    shells: ptr                // list of *Emitter: fireworks' colours
+    show_left: float           // seconds of fireworks over the barn left
+    shell_wait: float
+    village_wait: float
+}
+
+shell(e: *Engine, r: float, g: float, b: float) -> *Emitter {
+    return particles.emitter(e, 6000) {
+        position(0.0, 0.0 - 100.0, 0.0)
+        direction(0.0, 1.0, 0.0, 180.0)
+        rate(0.0)
+        speed(6.0, 11.0)
+        life(1.2, 2.2)
+        gravity(0.0, 0.0 - 4.0, 0.0)
+        drag(1.4)
+        size(0.35, 0.1)
+        glow(1.2)
+        colour_over_life(0.0, r * 0.6 + 0.4, g * 0.6 + 0.4, b * 0.6 + 0.4, 1.0)
+        colour_over_life(0.1, r, g, b, 1.0)
+        colour_over_life(1.0, r * 0.6, g * 0.6, b * 0.6, 0.0)
+    }
+}
+
+finale(e: *Engine) -> *Finale {
+    f = heap.new(Finale)
+    f.crown_t = 0.0 - 1.0
+    f.crown = vox.model(e, "Harvest Crown") {
+        keep()
+        jitter(0.05)
+        box_rot(0.0, 0.0, 0.0, 2.2, 0.5, 2.2, 0xd8a830, 0.0, 0.0, 0.0)
+        k = 0
+        while k < 8 {
+            a = (k as float) / 8.0 * 6.2832
+            box_rot(cos(a) * 1.0, 0.55, sin(a) * 1.0, 0.36, 0.7, 0.36, 0xe8c040, 0.0, 0.0 - a, 0.0)
+            box_rot(cos(a) * 1.0, 1.0, sin(a) * 1.0, 0.18, 0.18, 0.18, 0xc83a2a, 0.0, 0.0 - a, 0.0)
+            k = k + 1
+        }
+    } as ptr
+    vox.place(f.crown as *VoxModel, core.vec3(0.0, 0.0 - 200.0, 0.0), core.quat_from_euler(0.0, 0.0, 0.0))
+    f.shells = list.list_new()
+    list.list_add_raw(f.shells, shell(e, 1.0, 0.35, 0.25) as ptr)
+    list.list_add_raw(f.shells, shell(e, 1.0, 0.85, 0.30) as ptr)
+    list.list_add_raw(f.shells, shell(e, 0.35, 0.70, 1.0) as ptr)
+    list.list_add_raw(f.shells, shell(e, 0.55, 1.0, 0.45) as ptr)
+    f.village_wait = 2.0
+    return f
+}
+
+// The bell's place, for its action.
+bell_at() -> Vec3 { return core.vec3(BELL_X, land.ground_at(BELL_X, BELL_Z), BELL_Z) }
+
+// A shell bursting at `at`, in one of the colours.
+burst(f: *Finale, at: Vec3, n: int) {
+    k = (rnd() * 4.0) as int
+    if k > 3 { k = 3 }
+    em = list.list_get_raw(f.shells, k) as *Emitter
+    particles.set_position(em, at)
+    particles.burst(em, n)
+}
+
+// The crown won: down onto the roof, and the fireworks.
+crowned(f: *Finale) {
+    f.crown_t = 0.0
+    f.show_left = 40.0
+    f.shell_wait = 0.5
+}
+
+// Where the crown is, shown from the start of a save that has it.
+crown_in_place(f: *Finale) { f.crown_t = 100.0 }
+
+// A frame: the crown coming down, the fireworks over the barn, and the
+// village's each evening once won (`won`, `hour`).
+update(f: *Finale, delta: float, won: bool, hour: float) {
+    roof = land.ground_at(BARN_X, BARN_Z) + 8.4
+    if f.crown_t >= 0.0 {
+        f.crown_t = f.crown_t + delta
+        t = f.crown_t / 4.0
+        if t > 1.0 { t = 1.0 }
+        ease = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+        y = roof + 30.0 * (1.0 - ease)
+        turn = core.quat_from_euler(0.0, f.crown_t * 0.6 * (1.0 - ease) + 0.4, 0.0)
+        vox.place(f.crown as *VoxModel, core.vec3(BARN_X, y, BARN_Z), turn)
+    }
+    if f.show_left > 0.0 {
+        f.show_left = f.show_left - delta
+        f.shell_wait = f.shell_wait - delta
+        if f.shell_wait <= 0.0 {
+            f.shell_wait = 0.35 + rnd() * 0.6
+            burst(f, core.vec3(BARN_X + (rnd() - 0.5) * 30.0, roof + 18.0 + rnd() * 14.0, BARN_Z + (rnd() - 0.5) * 30.0), 400)
+        }
+    }
+    if won && hour > 20.0 && hour < 23.5 {
+        f.village_wait = f.village_wait - delta
+        if f.village_wait <= 0.0 {
+            f.village_wait = 0.8 + rnd() * 1.6
+            vy = land.ground_at(0.0 - 330.0, 400.0)
+            burst(f, core.vec3(0.0 - 330.0 + (rnd() - 0.5) * 60.0, vy + 40.0 + rnd() * 25.0, 400.0 + (rnd() - 0.5) * 60.0), 600)
+        }
+    }
+}

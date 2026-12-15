@@ -27,6 +27,9 @@ struct SaveWorld {
     cut_times: ptr                 // float[]: seconds since each was cut
     machines: ptr                  // float[2 * MACHINE_FLOATS]: tractor, combine
     play_seconds: float
+    player_x: float                // where the farmer stood, and which way he faced
+    player_z: float
+    player_yaw: float
 }
 
 world_new(cap: int) -> *SaveWorld {
@@ -109,6 +112,9 @@ encode(l: *Ledger, w: *SaveWorld) -> ptr {
     put(o, "cut_times", floats(w.cut_times, w.cut_count))
     put(o, "machines", floats(w.machines, 2 * MACHINE_FLOATS))
     put_num(o, "play_seconds", w.play_seconds)
+    put_num(o, "player_x", w.player_x)
+    put_num(o, "player_z", w.player_z)
+    put_num(o, "player_yaw", w.player_yaw)
     return o
 }
 
@@ -204,6 +210,9 @@ decode(o: ptr, l: *Ledger, w: *SaveWorld, cap: int) -> bool {
     _j = read_floats(o, "cut_times", w.cut_times, w.cut_count)
     _k = read_floats(o, "machines", w.machines, 2 * MACHINE_FLOATS)
     w.play_seconds = num(o, "play_seconds", 0.0)
+    w.player_x = num(o, "player_x", 0.0)
+    w.player_z = num(o, "player_z", 18.0)
+    w.player_yaw = num(o, "player_yaw", 0.0)
     return true
 }
 
