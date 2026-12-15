@@ -815,6 +815,8 @@ live(f: *Farm, e: *Engine, delta: float) {
     life.update(w, delta, feet, moving, machine, f.fields, l, wk, rules.owns(l, "hives"), rules.owns(l, "scarecrow"), daytime.raining(f.day as *Daytime))
     g = f.hud as *GameHud
     if w.dog_barked { sound.bark(s) }
+    if w.baa_at >= 0.0 && sound.heard(w.baa_at) > 0.0 { sound.baa(s, sound.heard(w.baa_at), 0.92 + 0.16 * core.sin_of(f.time * 7.3) * core.sin_of(f.time * 7.3)) }
+    if w.quack_at >= 0.0 && sound.heard(w.quack_at) > 0.0 { sound.quack(s, sound.heard(w.quack_at), 0.94 + 0.12 * core.sin_of(f.time * 5.1) * core.sin_of(f.time * 5.1)) }
     if core.env_int("AMBERWICK_DOG_LOG", 0) != 0 && ((f.time * 2.0) as int) != (((f.time - delta) * 2.0) as int) {
         dp = life.dog_at(w)
         println("dog t=${f.time} mode ${w.dog_mode_now} at ${dp.x},${dp.z} farmer ${feet.x},${feet.z} chase ${w.chase_hen} in ${w.chase_clock}")
@@ -1087,6 +1089,18 @@ update(state: ptr, go: *GameObject, delta: float) {
         _saved = save_game(f, e)
     }
     finale.update(f.finale as *Finale, delta, f.won, f.hour)
+    fz = f.finale as *Finale
+    if fz.up_near { sound.whistle(s, 1.0, 0.9 + 0.2 * core.sin_of(f.time * 3.7) * core.sin_of(f.time * 3.7)) }
+    if fz.burst_near { sound.bang(s, 1.0) }
+    if fz.up_far { sound.whistle(s, 0.15, 1.0) }
+    if fz.burst_far { sound.bang(s, 0.25) }
+    // the combine's reel turning with its speed while it is driven
+    if f.combine != null {
+        cm = f.combine as *Machine
+        reel_level = 0.0
+        if f.driving == f.combine { reel_level = core.clampf(machines.speed(cm) / 5.2, 0.0, 1.0) }
+        sound.reel(s, reel_level)
+    }
     if f.dressing != null {
         // the gates open for the farmer on foot, or for the machine he drives
         who = engine.engine_camera(e).position

@@ -408,9 +408,13 @@ missing.
     under props.
 12. Sound: done (all synthesised: wind, birdsong, crickets, footsteps,
     swoosh, crunch, gather pops, pour, coins, chimes, the diesel, clucks,
-    moos, a bark, caws, rain, thunder, a calm music loop on M). Partial: no
-    combine reel thrum, sheep or duck voices, or fireworks bangs; nobody has
-    heard any of it yet (the Mac's volume was down).
+    moos, a bark, caws, rain, thunder, a calm music loop on M; since: the
+    sheep's baa and the ducks' quack with the original's glides and gaps,
+    heard within 70 m; the combine's reel with its speed; the fireworks'
+    whistle, boom and crackle, the village's fainter). Nobody has heard any
+    of it through a speaker yet (the Mac's volume was down); test_sounds
+    renders the new ones offline and measures them, and leaves them in
+    build/sounds/*.wav to listen to.
 13. UI: done (title with New Game and Continue, how to play, pause, settings
     with volume, music, sensitivity, quality and frame rate; money, sack bar,
     field and %, next-goal chip, skill points, machine bar, time; round
@@ -469,6 +473,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_cows (9) | farm.life over ae3d.creatures, no engine | which way a head turns (held, the short way round); a cow looking while he is near, not when far, looking away when he goes |
 | test_motes (8) | farm.motes, alone | when the motes show (daylight, rain, Low) and how bright |
 | test_quality (6) | farm.harvest, farm.dressing, farm.motes, headless | Low's half of the bits, no chimney smoke, no motes |
+| test_sounds (16) | farm.sound over ae3d.synth, rendered offline; farm.life's call gaps | loudness with distance; each new voice sounds, ends when it should, fainter far off; the reel stops with the combine; the village's fireworks fainter; the calls' least gaps |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound

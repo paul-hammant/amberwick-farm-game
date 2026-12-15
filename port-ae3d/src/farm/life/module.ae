@@ -238,6 +238,10 @@ struct Life {
     crows_off: bool            // a flock was scared off
     scared_away: bool          // the scarecrow turned one away
     jumped: bool               // a fish jumped
+    baa_at: float              // a sheep called, this far from the farmer (-1: none)
+    quack_at: float            // a duck called, this far (-1: none)
+    baa_clock: float
+    quack_clock: float
     // the hens' night in the coop
     hen_in: ptr                // int[HENS]: 1 inside
     coop_night: bool
@@ -1066,6 +1070,7 @@ update(w: *Life, delta: float, feet: Vec3, moving: bool, machine: Vec3, fields: 
     w.crows_off = false
     w.scared_away = false
     w.jumped = false
+    calls(w, delta, feet)
     show(w.scarecrow as *VoxModel, owns_scarecrow)
     w.clock = w.clock + delta
     // eggs: laid now and then by a resting hen, taken by walking over
@@ -1313,6 +1318,52 @@ hold_dog(w: *Life) {
     creatures.arrive_off(d)
     creatures.set_position(d, 0, w.dog_still_at)
     creatures.set_velocity(d, 0, core.vec3(0.0, 0.0, 0.0))
+}
+
+// ── The sheep and ducks calling ────────────────────────────────────────
+
+// The next call of a flock after `least` seconds or more: the original's
+// gaps (a sheep each 12-34 s, one of seven, at least 2.5 s apart; a duck
+// each 5-12 s, at least 2.2 s apart).
+const BAA_LEAST = 2.5
+const QUACK_LEAST = 2.2
+
+next_baa() -> float {
+    t = (12.0 + rnd() * 22.0) / 7.0
+    if t < BAA_LEAST { return BAA_LEAST + rnd() * 0.8 }
+    return t
+}
+
+next_quack() -> float {
+    t = (5.0 + rnd() * 7.0) / 7.0
+    if t < QUACK_LEAST { return QUACK_LEAST + rnd() * 1.5 }
+    return t
+}
+
+// A frame of the calling: when a flock's clock runs out, one of it calls,
+// and how far it is from the farmer is the news.
+calls(w: *Life, delta: float, feet: Vec3) {
+    w.baa_at = 0.0 - 1.0
+    w.quack_at = 0.0 - 1.0
+    w.baa_clock = w.baa_clock - delta
+    if w.baa_clock <= 0.0 {
+        w.baa_clock = next_baa()
+        w.baa_at = caller_far(w.sheep as *Flock, feet)
+    }
+    w.quack_clock = w.quack_clock - delta
+    if w.quack_clock <= 0.0 {
+        w.quack_clock = next_quack()
+        w.quack_at = caller_far(w.ducks as *Flock, feet)
+    }
+}
+
+// One of the flock, picked at random: how far from (feet).
+caller_far(f: *Flock, feet: Vec3) -> float {
+    if f == null || f.n <= 0 { return 0.0 - 1.0 }
+    k = (rnd() * (f.n as float)) as int
+    if k >= f.n { k = f.n - 1 }
+    p = creatures.position(f, k)
+    return sqrt((p.x - feet.x) * (p.x - feet.x) + (p.z - feet.z) * (p.z - feet.z))
 }
 
 // ── The cows looking ───────────────────────────────────────────────────

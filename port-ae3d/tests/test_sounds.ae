@@ -1,0 +1,129 @@
+// The new sounds (farm.sound), heard by measuring them: the mixer rendered
+// offline (synth.render), so no device and no speaker. Each sound is
+// triggered on its own (the wind, the only voice that always sounds, held
+// silent) and its loudness measured over time. The renders are written to
+// build/sounds/*.wav to listen to.
+//
+// Also how loud an animal is with distance, and when the sheep and ducks
+// call (farm.life).
+
+import std.spec
+import ae3d.engine
+import ae3d.synth
+import ae3d.synth (SynthMixer, SynthVoice)
+import farm.sound
+import farm.sound (Sounds)
+import farm.life
+
+extern calloc(count: int, size: int) -> ptr
+extern free(p: ptr)
+extern mkdir(path: string, mode: int) -> int
+
+const RATE = 48000
+
+// The loudest sample (either side) of `seconds` of the mix from now.
+peak(s: *Sounds, seconds: float, wav: string) -> float {
+    frames = ((RATE as float) * seconds) as int
+    out = calloc(frames * 2, 4)
+    synth.render(s.mixer as *SynthMixer, out, frames)
+    o = out as f32[]
+    most = 0.0
+    i = 0
+    while i < frames * 2 {
+        v = o[i] as float
+        if v < 0.0 { v = 0.0 - v }
+        if v > most { most = v }
+        i = i + 1
+    }
+    if wav != "" { _w = synth.write_wav("build/sounds/${wav}.wav", out, frames, 2, RATE) }
+    free(out)
+    return most
+}
+
+quiet(s: *Sounds) {
+    synth.set(s.wind as *SynthVoice, "gust", 0.0)
+    _settle = peak(s, 2.0, "")
+}
+
+heard(fw: @keep ptr) {
+    spec.describe(fw, "how loud an animal is with distance") {
+        spec.it("full at its side") callback { spec.assert_near(sound.heard(0.0), 1.0, 0.0001) }
+        spec.it("about a sixth at 35 m") callback { spec.assert_near(sound.heard(35.0), 0.25 * (0.35 + 0.65 * 0.5), 0.0001) }
+        spec.it("nothing from 70 m") callback { spec.assert_near(sound.heard(70.0), 0.0, 0.0001) }
+    }
+}
+
+voices(fw: @keep ptr) {
+    spec.describe(fw, "the new voices, rendered") {
+        _dir = mkdir("build/sounds", 493)
+        s = sound.sounds(engine.engine_new())
+        quiet(s)
+        spec.it("silence with nothing sounding") callback { spec.assert_true(peak(s, 0.2, "") < 0.001) }
+        sound.baa(s, 1.0, 1.0)
+        baa_now = peak(s, 0.4, "baa")
+        baa_after = peak(s, 0.6, "")
+        spec.it("a sheep's baa sounds") callback { spec.assert_true(baa_now > 0.02) }
+        spec.it("and is over in under a second") callback { spec.assert_true(baa_after < baa_now * 0.1) }
+        sound.baa(s, sound.heard(50.0), 1.0)
+        baa_far = peak(s, 0.4, "baa-50m")
+        _gone = peak(s, 0.6, "")
+        spec.it("a sheep 50 m off is fainter") callback { spec.assert_true(baa_far < baa_now * 0.2) }
+        sound.quack(s, 1.0, 1.0)
+        quack_now = peak(s, 0.15, "quack")
+        quack_after = peak(s, 0.35, "")
+        spec.it("a duck's quack sounds") callback { spec.assert_true(quack_now > 0.02) }
+        spec.it("short: over by a third of a second") callback { spec.assert_true(quack_after < quack_now * 0.1) }
+        sound.reel(s, 1.0)
+        reel_on = peak(s, 1.0, "reel")
+        sound.reel(s, 0.0)
+        _fade = peak(s, 1.0, "")
+        reel_off = peak(s, 0.3, "")
+        spec.it("the combine's reel hums while it goes") callback { spec.assert_true(reel_on > 0.02) }
+        spec.it("and stops with it") callback { spec.assert_true(reel_off < reel_on * 0.05) }
+        _rest = peak(s, 2.0, "")
+        sound.bang(s, 0.25)
+        village = peak(s, 2.5, "firework-village")
+        _tail = peak(s, 6.0, "")
+        sound.whistle(s, 1.0, 1.0)
+        whistle = peak(s, 0.8, "whistle")
+        sound.bang(s, 1.0)
+        bang = peak(s, 2.5, "firework")
+        spec.it("a shell's whistle sounds") callback { spec.assert_true(whistle > 0.01) }
+        spec.it("its burst booms louder than it whistled") callback { spec.assert_true(bang > whistle) }
+        spec.it("the village's are fainter") callback { spec.assert_true(village < bang * 0.5) }
+    }
+}
+
+calls(fw: @keep ptr) {
+    spec.describe(fw, "when the sheep and ducks call") {
+        spec.it("a sheep at least 2.5 s after the last") callback {
+            least = 99.0
+            k = 0
+            while k < 200 {
+                t = life.next_baa()
+                if t < least { least = t }
+                k = k + 1
+            }
+            spec.assert_true(least >= life.BAA_LEAST)
+        }
+        spec.it("a duck at least 2.2 s after the last") callback {
+            least = 99.0
+            k = 0
+            while k < 200 {
+                t = life.next_quack()
+                if t < least { least = t }
+                k = k + 1
+            }
+            spec.assert_true(least >= life.QUACK_LEAST)
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the new sounds (farm.sound), rendered offline")
+    heard(fw)
+    voices(fw)
+    calls(fw)
+    return spec.run_summary(fw)
+}

@@ -37,6 +37,12 @@ struct Finale {
     show_left: float           // seconds of fireworks over the barn left
     shell_wait: float
     village_wait: float
+    // this frame's news, for the sound: a shell sent up, a shell burst,
+    // over the barn (near) or the village (far)
+    up_near: bool
+    burst_near: bool
+    up_far: bool
+    burst_far: bool
 }
 
 shell(e: *Engine, r: float, g: float, b: float) -> *Emitter {
@@ -106,6 +112,10 @@ crown_in_place(f: *Finale) { f.crown_t = 100.0 }
 // A frame: the crown coming down, the fireworks over the barn, and the
 // village's each evening once won (`won`, `hour`).
 update(f: *Finale, delta: float, won: bool, hour: float) {
+    f.up_near = false
+    f.burst_near = false
+    f.up_far = false
+    f.burst_far = false
     roof = land.ground_at(BARN_X, BARN_Z) + 8.4
     if f.crown_t >= 0.0 {
         f.crown_t = f.crown_t + delta
@@ -122,6 +132,8 @@ update(f: *Finale, delta: float, won: bool, hour: float) {
         if f.shell_wait <= 0.0 {
             f.shell_wait = 0.35 + rnd() * 0.6
             burst(f, core.vec3(BARN_X + (rnd() - 0.5) * 30.0, roof + 18.0 + rnd() * 14.0, BARN_Z + (rnd() - 0.5) * 30.0), 400)
+            f.burst_near = true
+            f.up_near = f.show_left > f.shell_wait
         }
     }
     if won && hour > 20.0 && hour < 23.5 {
@@ -130,6 +142,8 @@ update(f: *Finale, delta: float, won: bool, hour: float) {
             f.village_wait = 0.8 + rnd() * 1.6
             vy = land.ground_at(0.0 - 330.0, 400.0)
             burst(f, core.vec3(0.0 - 330.0 + (rnd() - 0.5) * 60.0, vy + 40.0 + rnd() * 25.0, 400.0 + (rnd() - 0.5) * 60.0), 600)
+            f.burst_far = true
+            f.up_far = true
         }
     }
 }
