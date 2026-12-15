@@ -1,0 +1,142 @@
+// The miller's orders (farm.rules) and saves (farm.savegame) held to the
+// original's numbers: an order's size by level and good, its deadline, its
+// bonus, filled in time and late; a save of a played farm round-tripped
+// through its JSON text, every field back as it was. No window.
+//
+//     ae build tests/test_orders_saves.ae --lib src -o build/test_orders_saves && ./build/test_orders_saves
+
+import farm.rules
+import farm.savegame
+
+extern exit(code: int)
+
+var g_failures = 0
+var g_checks = 0
+
+check(name: string, ok: bool) {
+    g_checks = g_checks + 1
+    if ok {
+        println("  ok   ${name}")
+    } else {
+        println("  FAIL ${name}")
+        g_failures = g_failures + 1
+    }
+}
+
+absf(v: float) -> float { if v < 0.0 { return 0.0 - v } return v }
+near(a: float, b: float, t: float) -> bool { return absf(a - b) <= t }
+
+orders() {
+    check("level 1 asks 210 grain", rules.order_need(rules.ORDER_GRAIN, 1) == 210)
+    check("or 53 seeds", rules.order_need(rules.ORDER_SEEDS, 1) == 53)
+    check("or 35 pumpkins", rules.order_need(rules.ORDER_PUMPKINS, 1) == 35)
+    check("or 13 eggs", rules.order_need(rules.ORDER_EGGS, 1) == 13)
+    check("level 8 asks 840 grain", rules.order_need(rules.ORDER_GRAIN, 8) == 840)
+    check("a level-1 order is due by 18:15", near(rules.order_deadline(1), 18.25, 0.0001))
+    check("a level-6 order by 19:30", near(rules.order_deadline(6), 19.5, 0.0001))
+    check("never after 22:00", near(rules.order_deadline(16), 22.0, 0.0001) && near(rules.order_deadline(40), 22.0, 0.0001))
+    check("the bonus is 25% to 60%", near(rules.order_bonus_frac(0.0), 0.25, 0.0001) && near(rules.order_bonus_frac(1.0), 0.6, 0.0001))
+
+    l = rules.ledger()
+    rules.roll_order(l, 1, 0.0, 0.5)
+    check("with only the home field, the first choice is grain", l.order_item == rules.ORDER_GRAIN && l.order_need == 210)
+    rules.roll_order(l, 1, 0.99, 0.5)
+    check("and the last eggs (no seeds or pumpkins without their fields)", l.order_item == rules.ORDER_EGGS)
+    rules.roll_order(l, 1, 0.0, 0.0)
+    l.cap = 1000
+    _a = rules.add_grain(l, 150, false)
+    check("150 grain does not fill 210", near(rules.fill_order(l, 12.0), 0.0, 0.0001) && l.order_item == rules.ORDER_GRAIN)
+    _b = rules.add_crop(l, rules.BARLEY, 60, false)
+    check("barley counts as grain: 210 have", rules.order_have(l) == 210)
+    check("late, it is not filled", near(rules.fill_order(l, 18.5), 0.0, 0.0001))
+    money = l.money
+    bonus = rules.fill_order(l, 17.0)
+    check("in time it pays 25% of 210 wheat at $1.50: $78.75", near(bonus, 78.75, 0.001) && near(l.money - money, 78.75, 0.001))
+    check("and is done", l.order_item < 0 && l.orders_filled == 1)
+    m = rules.ledger()
+    m.points = 2
+    _s1 = rules.learn(m, rules.skill_row("s1"))
+    _s2 = rules.learn(m, rules.skill_row("s2"))
+    rules.roll_order(m, 1, 0.0, 1.0)
+    m.cap = 1000
+    _c = rules.add_grain(m, 210, false)
+    check("Miller's Friend: 60% x 1.25 of 210 at $1.65 = $259.88", near(rules.fill_order(m, 9.0), 259.875, 0.01))
+    n = rules.ledger()
+    rules.roll_order(n, 1, 0.0, 0.0)
+    check("an order past its hour goes", !rules.order_expire(n, 17.0) && rules.order_expire(n, 18.3) && n.order_item < 0)
+}
+
+saves() {
+    l = rules.ledger()
+    l.money = 12345.5
+    _e = rules.earn(l, 4000.0)
+    _a = rules.add_crop(l, rules.LAVENDER, 37, false)
+    _b = rules.add_crop(l, rules.WHEAT, 5, true)
+    rules.add_good(l, rules.HONEY, 3)
+    _c = rules.buy(l, rules.shop_row("sack2"))
+    _d = rules.buy(l, rules.shop_row("field:corn"))
+    l.points = 1
+    _f = rules.learn(l, rules.skill_row("g1"))
+    l.cut = 999
+    l.golden_cut = 4
+    l.day = 6
+    _g = rules.check_goals(l)
+    _h = rules.check_milestones(l)
+    rules.roll_order(l, 6, 0.4, 0.7)
+    w = savegame.world_new(100)
+    w.hour = 19.75
+    w.honey = 4.5
+    (w.milked as int[])[2] = 6
+    w.cut_count = 3
+    (w.cut_codes as int[])[0] = 65536 * 2 + 17
+    (w.cut_codes as int[])[1] = 4
+    (w.cut_codes as int[])[2] = 65536 * 5 + 5399
+    (w.cut_times as float[])[0] = 1.5
+    (w.cut_times as float[])[1] = 200.25
+    (w.cut_times as float[])[2] = 12.0
+    (w.machines as float[])[0] = 31.5
+    (w.machines as float[])[3] = 0.0 - 1.25
+    (w.machines as float[])[4] = 812.0
+    (w.machines as float[])[5] = 812.0
+    w.play_seconds = 4321.0
+
+    text = savegame.to_text(l, w)
+    check("a save is written as JSON text", text != "")
+    m = rules.ledger()
+    v = savegame.world_new(100)
+    check("and read back", savegame.from_text(text, m, v, 100))
+    check("the money, the XP, the level and the points", near(m.money, l.money, 0.001) && m.xp == l.xp && m.level == l.level && m.points == l.points)
+    check("the sack, plain and golden, crop by crop", m.grain == 37 && m.gold == 5 && (m.units as int[])[rules.LAVENDER] == 37 && (m.units as int[])[6 + rules.WHEAT] == 5)
+    check("its goods", rules.good_count(m, rules.HONEY) == 3)
+    check("its value the same", near(rules.sack_value(m), rules.sack_value(l), 0.001))
+    check("what is owned", rules.owns(m, "sack2") && rules.owns(m, "field:corn") && !rules.owns(m, "tractor") && m.cap == l.cap)
+    check("the fields", rules.field_owned(m, 3) && !rules.field_owned(m, 1) && rules.fields_owned(m) == 2)
+    check("the skills", rules.has_skill(m, "g1") && !rules.has_skill(m, "g2"))
+    check("the journal and the milestones", rules.goal_done(m, 0) && rules.goal_done(l, 0) && (m.milestones_done as int[])[1] == 1 && (m.milestones_done as int[])[2] == (l.milestones_done as int[])[2])
+    check("the stats", m.cut == 999 && m.golden_cut == 4 && m.day == 6 && near(m.earned, l.earned, 0.001))
+    check("the miller's order", m.order_item == l.order_item && m.order_need == l.order_need && near(m.order_deadline, l.order_deadline, 0.0001) && near(m.order_bonus, l.order_bonus, 0.0001))
+    check("the hour and the honey", near(v.hour, 19.75, 0.0001) && near(v.honey, 4.5, 0.0001))
+    check("the cows milked", (v.milked as int[])[2] == 6 && (v.milked as int[])[0] == 0)
+    check("which clumps are cut", v.cut_count == 3 && (v.cut_codes as int[])[0] == 65536 * 2 + 17 && (v.cut_codes as int[])[2] == 65536 * 5 + 5399)
+    check("and how long ago", near((v.cut_times as float[])[1], 200.25, 0.0001))
+    check("the machines where they were, with their loads", near((v.machines as float[])[0], 31.5, 0.0001) && near((v.machines as float[])[3], 0.0 - 1.25, 0.0001) && near((v.machines as float[])[4], 812.0, 0.001))
+    check("the play time", near(v.play_seconds, 4321.0, 0.001))
+    again = savegame.to_text(m, v)
+    if again != text { println("first:  ${text}\nsecond: ${again}") }
+    check("a save of the save is the same text", again == text)
+    x = rules.ledger()
+    y = savegame.world_new(10)
+    check("text that is not a save is refused", !savegame.from_text("{\"version\": 99}", x, y, 10) && !savegame.from_text("not json", x, y, 10))
+    check("a save's cut list is held to the room there is", savegame.from_text(text, x, y, 2) && y.cut_count == 2)
+}
+
+main() {
+    println("orders and saves (farm.rules, farm.savegame)")
+    orders()
+    saves()
+    if g_failures > 0 {
+        println("orders and saves: ${g_failures} of ${g_checks} checks failed")
+        exit(1)
+    }
+    println("orders and saves: all checks passed (${g_checks})")
+}

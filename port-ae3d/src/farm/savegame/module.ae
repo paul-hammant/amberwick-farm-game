@@ -1,0 +1,225 @@
+// farm.savegame: the farm as the "game" fields of an ae3d.persist slot
+// (docs/persistence.md). The engine's slot holds the scene's objects; the
+// farm's own state is plain numbers in plain structs, so it rides in the
+// slot's details as a JSON object: the ledger (money, XP and level, the
+// skills, what is owned, the fields, the sack, the journal and milestones,
+// the miller's order) and the world (the hour, which clumps are cut and how
+// long ago, the machines where they were with their loads, the cows milked,
+// the honey). Encoded and decoded here with no engine, so a test can hold
+// a save to a round trip (tests/test_save.ae).
+
+import std.json
+import farm.rules
+import farm.rules (Ledger)
+
+extern calloc(count: int, size: int) -> ptr
+
+const SAVE_VERSION = 1
+const MACHINE_FLOATS = 20          // x, y, z, yaw, load, then 16 units
+
+// What of the world is saved besides the ledger.
+struct SaveWorld {
+    hour: float
+    honey: float
+    milked: ptr                    // int[5]: the day each cow was milked
+    cut_count: int
+    cut_codes: ptr                 // int[]: field place * 65536 + clump
+    cut_times: ptr                 // float[]: seconds since each was cut
+    machines: ptr                  // float[2 * MACHINE_FLOATS]: tractor, combine
+    play_seconds: float
+}
+
+world_new(cap: int) -> *SaveWorld {
+    w = heap.new(SaveWorld)
+    w.milked = calloc(8, 4)
+    w.cut_codes = calloc(cap + 1, 4)
+    w.cut_times = calloc(cap + 1, 8)
+    w.machines = calloc(2 * MACHINE_FLOATS, 8)
+    w.cut_count = 0
+    return w
+}
+
+ints(a: ptr, n: int) -> ptr {
+    out = json.arr()
+    v = a as int[]
+    k = 0
+    while k < n {
+        _e = json.push(out, json.from_int(v[k] as long))
+        k = k + 1
+    }
+    return out
+}
+
+floats(a: ptr, n: int) -> ptr {
+    out = json.arr()
+    v = a as float[]
+    k = 0
+    while k < n {
+        _e = json.push(out, json.num(v[k]))
+        k = k + 1
+    }
+    return out
+}
+
+put(o: ptr, key: string, value: ptr) { _e = json.set(o, key, value) }
+put_num(o: ptr, key: string, value: float) { put(o, key, json.num(value)) }
+put_int(o: ptr, key: string, value: int) { put(o, key, json.from_int(value as long)) }
+
+// The farm as JSON: the slot's "game".
+encode(l: *Ledger, w: *SaveWorld) -> ptr {
+    o = json.obj()
+    put_int(o, "version", SAVE_VERSION)
+    put_num(o, "money", l.money)
+    put_int(o, "xp", l.xp)
+    put_int(o, "level", l.level)
+    put_int(o, "points", l.points)
+    put_int(o, "grain", l.grain)
+    put_int(o, "gold", l.gold)
+    put_int(o, "cap", l.cap)
+    put_num(o, "earned", l.earned)
+    put_int(o, "cut", l.cut)
+    put_int(o, "golden_cut", l.golden_cut)
+    put_int(o, "sales", l.sales)
+    put(o, "units", ints(l.units, 16))
+    put(o, "goods", ints(l.goods, 16))
+    put(o, "owns", ints(l.owns, 32))
+    put(o, "skills", ints(l.skills, 16))
+    put(o, "fields", ints(l.fields, 8))
+    put(o, "goals_done", ints(l.goals_done, 16))
+    put(o, "milestones_done", ints(l.milestones_done, 16))
+    put_int(o, "eggs", l.eggs)
+    put_int(o, "milk", l.milk)
+    put_int(o, "koi", l.koi)
+    put_int(o, "day", l.day)
+    put_int(o, "big_harvests", l.big_harvests)
+    put_int(o, "full_tanks", l.full_tanks)
+    put_int(o, "crown", l.crown)
+    put_num(o, "grow_days", l.grow_days)
+    put_int(o, "order_item", l.order_item)
+    put_int(o, "order_need", l.order_need)
+    put_num(o, "order_deadline", l.order_deadline)
+    put_num(o, "order_bonus", l.order_bonus)
+    put_int(o, "order_day", l.order_day)
+    put_int(o, "orders_filled", l.orders_filled)
+    put_num(o, "hour", w.hour)
+    put_num(o, "honey", w.honey)
+    put(o, "milked", ints(w.milked, 5))
+    put_int(o, "cut_count", w.cut_count)
+    put(o, "cut_codes", ints(w.cut_codes, w.cut_count))
+    put(o, "cut_times", floats(w.cut_times, w.cut_count))
+    put(o, "machines", floats(w.machines, 2 * MACHINE_FLOATS))
+    put_num(o, "play_seconds", w.play_seconds)
+    return o
+}
+
+field(o: ptr, key: string) -> ptr {
+    v, err = json.object_get(o, key)
+    if err != "" { return null }
+    return v
+}
+
+num(o: ptr, key: string, fallback: float) -> float {
+    v = field(o, key)
+    if v == null { return fallback }
+    return json.json_get_number(v)
+}
+
+int_of(o: ptr, key: string, fallback: int) -> int {
+    v = field(o, key)
+    if v == null { return fallback }
+    return (json.json_get_number(v) + 0.5) as int
+}
+
+// The int array `key` into `a` (at most `n`); how many there were.
+read_ints(o: ptr, key: string, a: ptr, n: int) -> int {
+    v = field(o, key)
+    if v == null { return 0 }
+    m = json.json_array_size(v)
+    k = 0
+    while k < m && k < n {
+        item = json.json_array_get_raw(v, k)
+        x = json.json_get_number(item)
+        r = 0.5
+        if x < 0.0 { r = 0.0 - 0.5 }
+        (a as int[])[k] = (x + r) as int
+        k = k + 1
+    }
+    return m
+}
+
+read_floats(o: ptr, key: string, a: ptr, n: int) -> int {
+    v = field(o, key)
+    if v == null { return 0 }
+    m = json.json_array_size(v)
+    k = 0
+    while k < m && k < n {
+        (a as float[])[k] = json.json_get_number(json.json_array_get_raw(v, k))
+        k = k + 1
+    }
+    return m
+}
+
+// A save's "game" read over a fresh ledger and world. False for a save of
+// another version, or none.
+decode(o: ptr, l: *Ledger, w: *SaveWorld, cap: int) -> bool {
+    if o == null || int_of(o, "version", 0) != SAVE_VERSION { return false }
+    l.money = num(o, "money", 0.0)
+    l.xp = int_of(o, "xp", 0)
+    l.level = int_of(o, "level", 1)
+    l.points = int_of(o, "points", 0)
+    l.grain = int_of(o, "grain", 0)
+    l.gold = int_of(o, "gold", 0)
+    l.cap = int_of(o, "cap", rules.SACK_START)
+    l.earned = num(o, "earned", 0.0)
+    l.cut = int_of(o, "cut", 0)
+    l.golden_cut = int_of(o, "golden_cut", 0)
+    l.sales = int_of(o, "sales", 0)
+    _a = read_ints(o, "units", l.units, 16)
+    _b = read_ints(o, "goods", l.goods, 16)
+    _c = read_ints(o, "owns", l.owns, 32)
+    _d = read_ints(o, "skills", l.skills, 16)
+    _e = read_ints(o, "fields", l.fields, 8)
+    _f = read_ints(o, "goals_done", l.goals_done, 16)
+    _g = read_ints(o, "milestones_done", l.milestones_done, 16)
+    l.eggs = int_of(o, "eggs", 0)
+    l.milk = int_of(o, "milk", 0)
+    l.koi = int_of(o, "koi", 0)
+    l.day = int_of(o, "day", 1)
+    l.big_harvests = int_of(o, "big_harvests", 0)
+    l.full_tanks = int_of(o, "full_tanks", 0)
+    l.crown = int_of(o, "crown", 0)
+    l.grow_days = num(o, "grow_days", 0.0)
+    l.order_item = int_of(o, "order_item", 0 - 1)
+    l.order_need = int_of(o, "order_need", 0)
+    l.order_deadline = num(o, "order_deadline", 0.0)
+    l.order_bonus = num(o, "order_bonus", 0.0)
+    l.order_day = int_of(o, "order_day", 0)
+    l.orders_filled = int_of(o, "orders_filled", 0)
+    w.hour = num(o, "hour", 15.5)
+    w.honey = num(o, "honey", 0.0)
+    _h = read_ints(o, "milked", w.milked, 5)
+    w.cut_count = int_of(o, "cut_count", 0)
+    if w.cut_count > cap { w.cut_count = cap }
+    _i = read_ints(o, "cut_codes", w.cut_codes, w.cut_count)
+    _j = read_floats(o, "cut_times", w.cut_times, w.cut_count)
+    _k = read_floats(o, "machines", w.machines, 2 * MACHINE_FLOATS)
+    w.play_seconds = num(o, "play_seconds", 0.0)
+    return true
+}
+
+// The JSON text of a save's game, and back: what a slot's details carry.
+to_text(l: *Ledger, w: *SaveWorld) -> string {
+    o = encode(l, w)
+    text, err = json.encode(o)
+    json.json_free(o)
+    if err != "" { return "" }
+    return text
+}
+
+from_text(text: string, l: *Ledger, w: *SaveWorld, cap: int) -> bool {
+    o, err = json.parse(text)
+    if err != "" { return false }
+    ok = decode(o, l, w, cap)
+    json.json_free(o)
+    return ok
+}

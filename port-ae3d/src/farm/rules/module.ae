@@ -238,6 +238,12 @@ struct Ledger {
     full_tanks: int
     crown: int
     grow_days: float               // fertilizer: days of double growth left
+    order_item: int                // the miller's order: ORDER_GRAIN.., or -1 for none
+    order_need: int
+    order_deadline: float          // the hour it must be filled by
+    order_bonus: float             // its bonus, a share of its market value
+    order_day: int                 // the day it was sent
+    orders_filled: int
 }
 
 ledger() -> *Ledger {
@@ -268,6 +274,12 @@ ledger() -> *Ledger {
     l.full_tanks = 0
     l.crown = 0
     l.grow_days = 0.0
+    l.order_item = 0 - 1
+    l.order_need = 0
+    l.order_deadline = 0.0
+    l.order_bonus = 0.0
+    l.order_day = 0
+    l.orders_filled = 0
     (l.fields as int[])[0] = 1     // the home field is yours from the start
     return l
 }
@@ -837,6 +849,140 @@ unlock_all(l: *Ledger) {
     }
     l.money = 1000000.0
     refresh(l)
+}
+
+// ── The miller's orders ────────────────────────────────────────────────
+
+// What an order can ask for (data.js ORDER_ITEMS).
+const ORDER_GRAIN = 0
+const ORDER_SEEDS = 1
+const ORDER_PUMPKINS = 2
+const ORDER_EGGS = 3
+
+order_name(item: int) -> string {
+    match item {
+        0 -> { return "grain" }
+        1 -> { return "seeds" }
+        2 -> { return "pumpkins" }
+        _ -> { return "eggs" }
+    }
+}
+
+// One unit's value against which an order is sized: wheat's, a seed's,
+// a pumpkin's, an egg's.
+order_base(item: int) -> float {
+    match item {
+        0 -> { return 1.5 }
+        1 -> { return 6.0 }
+        2 -> { return 9.0 }
+        _ -> { return 25.0 }
+    }
+}
+
+// How much an order asks for at a level: 120 + level x 90 units of wheat,
+// divided by the good's value over wheat's, at least 4.
+order_need(item: int, level: int) -> int {
+    lv = level
+    if lv < 1 { lv = 1 }
+    grain = (120 + lv * 90) as float
+    n = (grain * 1.5 / order_base(item) + 0.5) as int
+    if n < 4 { return 4 }
+    return n
+}
+
+// The hour an order rolled at `level` must be filled by: 18:00 + level / 4,
+// at most 22:00.
+order_deadline(level: int) -> float {
+    lv = level
+    if lv < 1 { lv = 1 }
+    h = 18.0 + (lv as float) / 4.0
+    if h > 22.0 { return 22.0 }
+    return h
+}
+
+// The bonus, a share of the order's market value: 25% to 60%.
+order_bonus_frac(r: float) -> float { return 0.25 + 0.35 * r }
+
+// What the goods an order wants are worth at market, all of them.
+order_value(l: *Ledger) -> float {
+    if l.order_item < 0 { return 0.0 }
+    n = l.order_need as float
+    match l.order_item {
+        0 -> { return n * crop_price(l, WHEAT) }
+        1 -> { return n * crop_price(l, SUNFLOWER) }
+        2 -> { return n * crop_price(l, PUMPKIN) }
+        _ -> { return n * good_price(l, EGG) }
+    }
+}
+
+// The order's goods in the sack: grain is every cut crop but the
+// sunflowers' seeds and the pumpkins.
+order_have(l: *Ledger) -> int {
+    u = l.units as int[]
+    match l.order_item {
+        0 -> {
+            n = 0
+            c = 0
+            while c < CROPS {
+                if c != SUNFLOWER && c != PUMPKIN { n = n + u[c] + u[6 + c] }
+                c = c + 1
+            }
+            return n
+        }
+        1 -> { return u[SUNFLOWER] + u[6 + SUNFLOWER] }
+        2 -> { return u[PUMPKIN] }
+        3 -> { return good_count(l, EGG) }
+        _ -> { return 0 }
+    }
+}
+
+// A new order for the day: `r_item` and `r_bonus` 0..1 pick what (among
+// the goods the farm can make) and how much bonus.
+roll_order(l: *Ledger, day: int, r_item: float, r_bonus: float) {
+    can = calloc(4, 4) as int[]
+    n = 0
+    can[n] = ORDER_GRAIN
+    n = n + 1
+    if field_owned(l, 2) {
+        can[n] = ORDER_SEEDS
+        n = n + 1
+    }
+    if field_owned(l, 4) {
+        can[n] = ORDER_PUMPKINS
+        n = n + 1
+    }
+    can[n] = ORDER_EGGS
+    n = n + 1
+    k = (r_item * (n as float)) as int
+    if k >= n { k = n - 1 }
+    l.order_item = can[k]
+    l.order_need = order_need(l.order_item, l.level)
+    l.order_deadline = order_deadline(l.level)
+    l.order_bonus = order_bonus_frac(r_bonus)
+    l.order_day = day
+}
+
+// At the trailer, at `hour`: the order filled if the sack holds it and it
+// is not late, its bonus paid (on top of the sale). What the bonus was; 0
+// when it was not filled.
+fill_order(l: *Ledger, hour: float) -> float {
+    if l.order_item < 0 { return 0.0 }
+    if hour > l.order_deadline { return 0.0 }
+    if order_have(l) < l.order_need { return 0.0 }
+    bonus = order_value(l) * l.order_bonus * order_mul(l)
+    l.order_item = 0 - 1
+    l.orders_filled = l.orders_filled + 1
+    _ups = earn(l, bonus)
+    return bonus
+}
+
+// Past its deadline: the order is gone. True when it went this call.
+order_expire(l: *Ledger, hour: float) -> bool {
+    if l.order_item >= 0 && hour > l.order_deadline {
+        l.order_item = 0 - 1
+        return true
+    }
+    return false
 }
 
 // A whole number of dollars, with thousands set apart: 12,345.
