@@ -434,9 +434,10 @@ missing.
     against 28/70), and no short grass, cloud shadows, chimney smoke, motes or
     machine dodging, half the cut bits. `AMBERWICK_LOW=1` starts on Low.
 14. Technical rules (as they apply to the port): Aether and ae3d only, no
-    asset files, a debug start through the environment (`farm.debug`), tests
-    for the rules (122 checks in three suites, each shown to fail when the rule
-    breaks).
+    asset files, a debug start through the environment (`farm.debug`), and
+    std.spec suites at every level from the rules alone to the engine's seams
+    (see Tests below), each shown to fail when what it holds breaks. Built
+    with Aether v0.989.0.
 
 ## Fixes from play (2026-12-15)
 
@@ -506,5 +507,9 @@ machines' prompts stay with the machines in main.ae.
 
 ## Next
 
-The partial items above, a hands-on pass over the feel (the swing, the
-driving, the fishing), and listening to the sound.
+Every section of PROMPT.md is in. Left: a hands-on pass over the feel (the
+swing, the driving, the fishing, bumping into the cows), listening to the
+sound through a speaker (build/sounds/*.wav has the newest voices), and
+timing the pacing by hand. On the engine's side, ENGINE_GAPS.md #7-#9 (the
+pin's aephysics, OpenGL and late instancing, a creature's head) are worked
+around here.
