@@ -38,6 +38,15 @@ const LOOSE_CAP = 6000         // specks lying at once
 const STUBBLE_SECONDS = 12.0   // a cut clump's stubble before the shoot shows
 const BITS = 200000            // flying bits at most, the brief's
 const BITS_A_PLANT = 70        // bits thrown for each plant cut
+
+// The share of the bits thrown: all of them, or half on Low quality.
+var g_bits_share = 1.0
+
+set_low(on: bool) {
+    if on { g_bits_share = 0.5 } else { g_bits_share = 1.0 }
+}
+
+share_of(n: int) -> int { return ((n as float) * g_bits_share) as int }
 const REGROW_TICK = 0.5        // seconds between regrowth passes
 const CUT_CAP = 65536          // cut clumps growing back at once
 
@@ -315,7 +324,7 @@ throw_bits(h: *Harvest, crop: int, at: Vec3, axis: Vec3, reach: float, half: flo
         s = s + 1
     }
     particles.set_direction(em, core.vec3(axis.x * 0.5, 1.0, axis.z * 0.5), 60.0)
-    particles.burst(em, fell * BITS_A_PLANT)
+    particles.burst(em, share_of(fell * BITS_A_PLANT))
 }
 
 // Every ripe standing clump of every owned field cut at once: the Big
@@ -489,7 +498,7 @@ gather(h: *Harvest, aim: Vec3, feet: Vec3, radius: float, most: int, sack_at: Ve
         // up and toward the sack, the attractor drawing them in
         particles.move_force(em, 0, sack_at.x, sack_at.y, sack_at.z)
         particles.set_direction(em, core.vec3(0.0, 1.0, 0.0), 30.0)
-        particles.burst(em, took * 3)
+        particles.burst(em, share_of(took * 3))
     }
     return took
 }

@@ -27,7 +27,7 @@ import farm.rules (Ledger)
 extern calloc(count: int, size: int) -> ptr
 
 exports (Dressing, dressing, update, gate_open, GATES, YARD_GATES, OPEN_ANGLE, NEAR, field_gate,
-         coop_door, door_lift, DOOR_LIFT)
+         coop_door, door_lift, DOOR_LIFT, set_low)
 
 // The gates: the yard's six mouths, the pasture's, then the six fields'
 // (in the fields' order, rules.field_*).
@@ -62,7 +62,10 @@ struct Dressing {
     door: ptr           // *VoxModel, the coop's pop-hole door, kept
     door_up: float      // 0 shut .. 1 open
     door_want: bool
+    low: bool           // Low quality: no chimney smoke
 }
+
+set_low(d: *Dressing, on: bool) { d.low = on }
 
 // The coop's door wanted open (day, or hens still going in) or shut.
 coop_door(d: *Dressing, open: bool) { d.door_want = open }
@@ -325,5 +328,6 @@ update(d: *Dressing, e: *Engine, delta: float, l: *Ledger, who: Vec3, wet: float
     }
     rate = 6.5
     if wet > 0.55 { rate = 2.0 }
+    if d.low { rate = 0.0 }
     particles.set_rate(d.smoke as *Emitter, rate)
 }

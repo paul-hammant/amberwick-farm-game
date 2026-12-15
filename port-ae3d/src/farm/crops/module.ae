@@ -11,6 +11,7 @@
 
 import std.mem
 import std.string
+import std.list
 import ae3d.core
 import ae3d.engine
 import ae3d.lithooks
@@ -602,6 +603,28 @@ field(e: *Engine, index: int, golden_odds: int) -> *Field {
 var g_lod_scale = 1.0
 
 set_lod_scale(k: float) { g_lod_scale = k }
+
+// The cheaper shapes' distances of every field moved to `k` of the full
+// ones, live (the quality menu's Low): its crop's near distance, 2.5 times
+// it, 5 times it, as the field was made with.
+apply_lod_scale(fields: ptr, k: float) {
+    g_lod_scale = k
+    scale = lod_scale()
+    j = 0
+    while j < list.size(fields) {
+        f = list.get_raw(fields, j) as *Field
+        m = f.model as *Model
+        near = 28.0
+        if f.crop == rules.SUNFLOWER || f.crop == rules.CORN { near = 36.0 }
+        near = near * scale
+        if core.model_instance_lod_count(m) == 3 {
+            core.instance_lod_at(m.instance_lods as *InstanceLods, 1).distance = near
+            core.instance_lod_at(m.instance_lods as *InstanceLods, 2).distance = near * 2.5
+            core.instance_lod_at(m.instance_lods as *InstanceLods, 3).distance = near * 5.0
+        }
+        j = j + 1
+    }
+}
 
 lod_scale() -> float { return core.env_float("AMBERWICK_LOD_SCALE", g_lod_scale) }
 

@@ -284,6 +284,7 @@ start(state: ptr, go: *GameObject) {
     if !f.scripted && core.env_int("AMBERWICK_TITLE", 1) != 0 {
         screens.open_title(f.screens as *Screens, e, persist.slot_info(SAVE_PATH) != null)
     }
+    settings(f, e)
     if f.demo == 10 { screens.open_title(f.screens as *Screens, e, true) }
     if f.demo == 11 { screens.open_pause(f.screens as *Screens, e) }
 }
@@ -798,7 +799,7 @@ live(f: *Farm, e: *Engine, delta: float) {
     indoors = f.player != null && !riding && life.in_house(feet.x, feet.z)
     life.dog_farmer(w, indoors, riding, fwd)
     // out of a working machine's way (not on Low)
-    low = screens.low_quality(f.screens as *Screens)
+    low = is_low(f)
     if f.tractor != null {
         tm = f.tractor as *Machine
         reach = 0.0
@@ -981,18 +982,36 @@ marks(f: *Farm) -> Marks {
     return m
 }
 
+// Low quality chosen in the settings, or AMBERWICK_LOW=1.
+is_low(f: *Farm) -> bool {
+    return screens.low_quality(f.screens as *Screens) || core.env_int("AMBERWICK_LOW", 0) != 0
+}
+
 // The settings read into the game: volume, music, the mouse, quality.
 settings(f: *Farm, e: *Engine) {
     sc = f.screens as *Screens
     sound.set_volume(f.sounds as *Sounds, screens.volume(sc))
     f.music = screens.music_on(sc)
     if f.player != null { (f.player as *Player).sensitivity = screens.sensitivity(sc) }
-    low = screens.low_quality(sc)
+    low = is_low(f)
+    // Low quality (the original's: less of everything the eye will not miss):
+    // the engine's own LOW preset (no bloom, occlusion, fog volumes or MSAA,
+    // a smaller render), shadows 80 m out, the crops' cheaper shapes at 0.65
+    // of the distance, no short grass, cloud shadows, chimney smoke or motes,
+    // half the cut bits, and no animals stepping out of a machine's way.
     if f.meadow != null { meadow.set_on(f.meadow as *Meadow, e, !low) }
+    if f.dressing != null { dressing.set_low(f.dressing as *Dressing, low) }
+    harvest.set_low(low)
     if low {
+        _q = engine.quality(e, engine.QUALITY_LOW)
         engine.engine_set_shadow_distance(e, 80.0)
+        crops.apply_lod_scale(f.fields, 0.65)
+        engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.0)
     } else {
+        _q = engine.quality(e, engine.QUALITY_HIGH)
         engine.engine_set_shadow_distance(e, core.env_float("AMBERWICK_SHADOW_DISTANCE", 160.0))
+        crops.apply_lod_scale(f.fields, 1.0)
+        engine.engine_set_cloud_shadows(e, 70.0, 0.35, 0.6, 0.35)
     }
 }
 
@@ -1083,7 +1102,7 @@ update(state: ptr, go: *GameObject, delta: float) {
     if f.driving != null { near = machines.position(f.driving as *Machine) } else if f.player != null { near = player.feet(f.player as *Player) }
     sun_up = core.sin_of(3.14159265 * (d.hour - 6.0) / 12.0)
     if sun_up < 0.0 { sun_up = 0.0 }
-    motes.update(f.motes as *Motes, near, 1.0 - d.night, sun_up, daytime.raining(d), screens.low_quality(sc))
+    motes.update(f.motes as *Motes, near, 1.0 - d.night, sun_up, daytime.raining(d), is_low(f))
     uses.refresh(f.uses as *Uses, l, fishing.active(f.fishing as *Fishing))
     if l.grow_days > 0.0 { l.grow_days = l.grow_days - delta / 1020.0 }
     if input.pressed(keys, "daylook") { daytime.next_look(d) }

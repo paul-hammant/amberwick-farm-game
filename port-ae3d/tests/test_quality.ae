@@ -1,0 +1,43 @@
+// Low quality, the farm's part of it (the engine's own LOW preset is the
+// engine's): half the cut bits, no chimney smoke, no motes.
+
+import std.spec
+import ae3d.core
+import ae3d.engine
+import ae3d.particles
+import ae3d.particles (Emitter)
+import farm.harvest
+import farm.dressing
+import farm.dressing (Dressing)
+import farm.motes
+import farm.rules
+
+smoke_rate(d: *Dressing) -> float { return (d.smoke as *Emitter).rate }
+
+low(fw: @keep ptr) {
+    spec.describe(fw, "Low quality") {
+        harvest.set_low(false)
+        spec.it("High throws every bit") callback { spec.assert_eq(harvest.share_of(70), 70) }
+        harvest.set_low(true)
+        spec.it("Low throws half") callback { spec.assert_eq(harvest.share_of(70), 35) }
+        harvest.set_low(false)
+        spec.it("and back to all") callback { spec.assert_eq(harvest.share_of(70), 70) }
+        spec.it("no motes on Low") callback { spec.assert_false(motes.motes_shown(1.0, false, true)) }
+        e = engine.engine_new()
+        d = dressing.dressing(e)
+        l = rules.ledger()
+        far = core.vec3(500.0, 0.0, 500.0)
+        dressing.update(d, e, 0.1, l, far, 0.0)
+        spec.it("the chimney smokes on High") callback { spec.assert_true(smoke_rate(d) > 0.0) }
+        dressing.set_low(d, true)
+        dressing.update(d, e, 0.1, l, far, 0.0)
+        spec.it("and not on Low") callback { spec.assert_near(smoke_rate(d), 0.0, 0.0001) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("Low quality (farm.harvest, farm.dressing, farm.motes)")
+    low(fw)
+    return spec.run_summary(fw)
+}

@@ -416,7 +416,11 @@ missing.
     field and %, next-goal chip, skill points, machine bar, time; round
     minimap; photo mode; tutorial hints; saves every 30 s and on quitting,
     Continue). Partial: no loading screen (the world builds before the first
-    frame); Quality Low only shortens the shadows.
+    frame). Quality Low, since: the engine's own LOW preset (no bloom,
+    occlusion, fog volumes or MSAA, a 0.75 render), shadows 80 m out, the
+    crops' cheaper shapes at 0.65 of the distance (the original's 18/42 m
+    against 28/70), and no short grass, cloud shadows, chimney smoke, motes or
+    machine dodging, half the cut bits. `AMBERWICK_LOW=1` starts on Low.
 14. Technical rules (as they apply to the port): Aether and ae3d only, no
     asset files, a debug start through the environment (`farm.debug`), tests
     for the rules (122 checks in three suites, each shown to fail when the rule
@@ -464,6 +468,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_dog (23) | farm.life over ae3d.creatures, headless | the order of his habits; the chase (not at night, not with the farmer still, not a hen in the coop, the bark, how long, the scatter, the next one, a ride ends it); out of the house, settling at his bed and staying, catching up |
 | test_cows (9) | farm.life over ae3d.creatures, no engine | which way a head turns (held, the short way round); a cow looking while he is near, not when far, looking away when he goes |
 | test_motes (8) | farm.motes, alone | when the motes show (daylight, rain, Low) and how bright |
+| test_quality (6) | farm.harvest, farm.dressing, farm.motes, headless | Low's half of the bits, no chimney smoke, no motes |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound
