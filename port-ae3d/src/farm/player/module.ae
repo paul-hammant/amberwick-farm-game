@@ -13,6 +13,7 @@ import ae3d.input
 import ae3d.platform
 import ae3d.physics
 import farm.land
+import farm.controls
 
 extern sin(x: float) -> float
 extern cos(x: float) -> float
@@ -64,14 +65,7 @@ player(e: *Engine, eye: Vec3, look_at: Vec3) -> *Player {
         pusher_strength(1.0)
         pusher_recover(1.5)
     } as ptr
-    keys = engine.engine_input(e)
-    input.bind_axis(keys, "foot_walk", platform.KEY_W, platform.KEY_S)
-    input.bind_axis(keys, "foot_strafe", platform.KEY_A, platform.KEY_D)
-    input.bind_axis(keys, "foot_turn", platform.KEY_LEFT, platform.KEY_RIGHT)
-    input.bind_axis(keys, "foot_tilt", platform.KEY_UP, platform.KEY_DOWN)
-    input.bind_key(keys, "foot_run", platform.KEY_LEFT_SHIFT)
-    input.bind_key(keys, "foot_jump", platform.KEY_SPACE)
-    input.bind_key(keys, "foot_unlock", platform.KEY_ESCAPE)
+    controls.bind_foot(engine.engine_input(e))
     return p
 }
 

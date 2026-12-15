@@ -1,0 +1,20 @@
+// What the farm's suites need beside std.spec: a float assertion that says
+// what it got (std.spec has none: AETHER_GAPS.md #1), and the near()
+// the compound checks use.
+
+import std.spec
+
+exports (near, assert_near)
+
+absf(v: float) -> float {
+    if v < 0.0 { return 0.0 - v }
+    return v
+}
+
+near(a: float, b: float, t: float) -> bool { return absf(a - b) <= t }
+
+assert_near(actual: float, expected: float, tolerance: float, msg: string) {
+    if !near(actual, expected, tolerance) {
+        spec.fail("${msg}: expected ${expected} (within ${tolerance}), got ${actual}")
+    }
+}

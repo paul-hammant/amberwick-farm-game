@@ -76,3 +76,15 @@ held; hiding the view-model (`AMBERWICK_NO_SCYTHE=1`) shows them, and so does
 the fly camera at the same spot. From outside the pasture (at (-15, 52)),
 scythe held, they draw. `AMBERWICK_FRUSTUM=0` turns the engine's frustum
 culling off and does not bring them back, so it is not the sphere cull.
+
+## 6. The engine's own input bindings are not exported
+
+`engine.default_input()` (the camera's actions: forward, strafe, rise,
+sprint, look, look_x, look_y) is not exported, so a test that checks the
+game's bindings against the engine's cannot ask for them directly. Two of the
+port's bugs came from binding a name the engine already had.
+
+- **Workaround:** tests/test_controls.ae makes an engine without running it
+  (`engine.engine_input(engine.engine_new())`), which builds the same input
+  and opens no window.
+- **In ae3d:** export `default_input`, or a list of the names it reserves.

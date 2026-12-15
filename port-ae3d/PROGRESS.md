@@ -409,6 +409,27 @@ missing.
   right button, and the T key's action had the same name. Renamed "daylook".
 - AMBERWICK_MONEY=n starts a new farm with n dollars.
 
+## Tests (2026-12-15)
+
+Every suite in tests/ is a `std.spec` suite; `./run_tests.sh` builds and runs
+them all and stops, non-zero, at the first that fails to build or fails a case
+(it used to pipe through `tail`, which lost the status). Helpers std.spec
+lacks are in tests/lib/farmtest (`assert_near`: AETHER_GAPS.md #1).
+
+| Suite | Level | What it holds |
+|---|---|---|
+| test_rules (30) | the rules alone | prices, the sack, selling, XP, regrowth, money text |
+| test_progress (53) | the rules alone | shop, skills, fields, goals, milestones, next goal |
+| test_orders_saves (39) | rules + save text | the miller's orders, a save round-tripped |
+| test_controls (32) | farm over ae3d.input, headless | no farm action shares an engine action's name; keys and buttons read back as bound |
+| test_screens (6) | farm.screens over ae3d.menu, headless | title, New Game, then the shop stays open and buys |
+| test_signs (9) | farm.fieldsigns over ae3d.usable, headless | which sign is in focus from where, the 0.6 s hold, a bought field's sign gone |
+
+Each new suite was shown to fail: the controls with "look" and "strafe" bound
+again, the screens against the code before the menu fix, the signs with no
+hold, a longer reach and a sign left standing; the rule suites with the
+bigger sack's capacity changed.
+
 ## Next
 
 The partial items above, a hands-on pass over the feel (the swing, the

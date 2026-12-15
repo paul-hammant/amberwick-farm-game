@@ -36,6 +36,7 @@ import farm.lanes
 import farm.crops
 import farm.rules
 import farm.player
+import farm.controls
 import farm.scythe
 import farm.harvest
 import farm.sound
@@ -289,19 +290,7 @@ start(state: ptr, go: *GameObject) {
     }
 
     keys = engine.engine_input(e)
-    input.bind_mouse(keys, "swing", platform.MOUSE_LEFT)
-    input.bind_mouse(keys, "gather", platform.MOUSE_RIGHT)
-    input.bind_key(keys, "use", platform.KEY_E)
-    input.bind_key(keys, "skills", platform.KEY_TAB)
-    input.bind_key(keys, "journal", platform.KEY_J)
-    input.bind_key(keys, "camera", platform.KEY_V)
-    input.bind_key(keys, "daylook", platform.KEY_T)
-    input.bind_axis(keys, "drive", platform.KEY_W, platform.KEY_S)
-    input.bind_axis(keys, "steer", platform.KEY_D, platform.KEY_A)
-    input.bind_key(keys, "brake", platform.KEY_SPACE)
-    input.bind_key(keys, "photo", platform.KEY_P)
-    input.bind_key(keys, "music", platform.KEY_M)
-    input.bind_key(keys, "pause", platform.KEY_ESCAPE)
+    controls.bind_game(keys)
 
     f.music = core.env_int("AMBERWICK_MUSIC", 1) != 0
     f.scripted = core.env_int("AE3D_FRAMES", 0) > 0

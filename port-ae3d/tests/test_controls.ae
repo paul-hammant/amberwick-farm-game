@@ -1,0 +1,136 @@
+// The farm's controls (farm.controls) over the engine's own, the way the
+// game binds them, with no window: an input made headless, keys and buttons
+// injected, the actions read back. The seam is ae3d.input: the engine's
+// camera actions on one side, the farm's on the other.
+//
+// Two bugs came through this seam: D/A cancelled out (the farm bound
+// "strafe", which the engine already had as D minus A), and the right mouse
+// button moved the clock (the time-of-day key was bound as "look", the
+// engine's right-button look).
+
+import std.spec
+import farmtest
+import ae3d.engine
+import ae3d.input
+import ae3d.platform
+import ae3d.input (Input)
+import farm.controls
+
+const TICK = 0.016
+
+// The engine's actions as it binds them (engine.default_input, not exported:
+// an engine made, not run, has them, and opens no window until it runs).
+engine_input() -> *Input { return engine.engine_input(engine.engine_new()) }
+
+// The input as the game has it: the engine's actions, then the farm's.
+game_input() -> *Input {
+    i = engine_input()
+    controls.bind_foot(i)
+    controls.bind_game(i)
+    return i
+}
+
+// One frame with `key` down, the input read after it.
+with_key(i: *Input, key: int) {
+    input.inject_key(i, key, true)
+    input.poll_frame(i, TICK)
+}
+
+release_key(i: *Input, key: int) {
+    input.inject_key(i, key, false)
+    input.poll_frame(i, TICK)
+}
+
+names(fw: @keep ptr) {
+    spec.describe(fw, "the farm's action names") {
+        theirs = engine_input()
+        ours = input.input_new(null)
+        controls.bind_foot(ours)
+        controls.bind_game(ours)
+        n = input.action_count(ours)
+        k = 0
+        while k < n {
+            name = input.action_at(ours, k).name
+            spec.it("'${name}' is not one of the engine's") callback {
+                spec.assert_true(input.action_named(theirs, name) == null, "'${name}' is already an engine action")
+            }
+            k = k + 1
+        }
+        foot = input.input_new(null)
+        controls.bind_foot(foot)
+        game = input.input_new(null)
+        controls.bind_game(game)
+        spec.it("on foot and the game's share no name") callback {
+            spec.assert_eq(n, input.action_count(foot) + input.action_count(game), "actions bound with both")
+        }
+        spec.it("bound over the engine's, every one of them is new") callback {
+            spec.assert_eq(input.action_count(game_input()), input.action_count(theirs) + n, "actions in the game's input")
+        }
+    }
+}
+
+keys(fw: @keep ptr) {
+    spec.describe(fw, "the keys, read through the game's input") {
+        i = game_input()
+        with_key(i, platform.KEY_D)
+        spec.it("D alone strafes right, all the way") callback {
+            farmtest.assert_near(input.axis(i, "foot_strafe"), 0.0 - 1.0, 0.0001, "foot_strafe with D down")
+        }
+        spec.it("and steers right") callback {
+            farmtest.assert_near(input.axis(i, "steer"), 1.0, 0.0001, "steer with D down")
+        }
+        release_key(i, platform.KEY_D)
+        with_key(i, platform.KEY_A)
+        spec.it("A alone strafes left, all the way") callback {
+            farmtest.assert_near(input.axis(i, "foot_strafe"), 1.0, 0.0001, "foot_strafe with A down")
+        }
+        release_key(i, platform.KEY_A)
+        with_key(i, platform.KEY_LEFT)
+        spec.it("the left arrow turns one way") callback {
+            farmtest.assert_near(input.axis(i, "foot_turn"), 1.0, 0.0001, "foot_turn with left down")
+        }
+        release_key(i, platform.KEY_LEFT)
+        with_key(i, platform.KEY_T)
+        spec.it("T steps the time of day") callback {
+            spec.assert_true(input.pressed(i, "daylook"), "daylook pressed with T")
+        }
+        release_key(i, platform.KEY_T)
+        with_key(i, platform.KEY_E)
+        spec.it("E uses") callback {
+            spec.assert_true(input.pressed(i, "use") && input.held(i, "use"), "use with E down")
+        }
+        release_key(i, platform.KEY_E)
+    }
+}
+
+mouse(fw: @keep ptr) {
+    spec.describe(fw, "the mouse, read through the game's input") {
+        i = game_input()
+        input.inject_mouse(i, platform.MOUSE_RIGHT, true)
+        input.poll_frame(i, TICK)
+        spec.it("the right button gathers") callback {
+            spec.assert_true(input.held(i, "gather"), "gather with the right button down")
+        }
+        spec.it("and leaves the time of day alone") callback {
+            spec.assert_false(input.held(i, "daylook") || input.pressed(i, "daylook"), "daylook with the right button down")
+        }
+        spec.it("and does not swing") callback {
+            spec.assert_false(input.held(i, "swing"), "swing with the right button down")
+        }
+        input.inject_mouse(i, platform.MOUSE_RIGHT, false)
+        input.inject_mouse(i, platform.MOUSE_LEFT, true)
+        input.poll_frame(i, TICK)
+        spec.it("the left button swings, and does not gather") callback {
+            spec.assert_true(input.held(i, "swing") && !input.held(i, "gather"), "swing and gather with the left button down")
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the controls (farm.controls) over the engine's")
+    names(fw)
+    keys(fw)
+    mouse(fw)
+    return spec.run_summary(fw)
+}

@@ -1,0 +1,101 @@
+// The farm's screens (farm.screens) over the engine's menu stack, with no
+// window: an engine made but not run, the real title and shop, keys
+// injected into the engine's input and each frame run the way the engine
+// runs it (the input polled, the menus processed, then the screens' own
+// update). The seam is ae3d.menu: the stack and its clicks on one side,
+// what the farm does with them on the other.
+//
+// The bug this holds: after New Game every menu opened closed itself a
+// frame later (the title, closed on the frame New Game was clicked, kept
+// that click for good, and the screens popped the top menu every frame),
+// so the shop flickered while E was held and nothing in it could be bought.
+
+import std.spec
+import farmtest
+import ae3d.engine
+import ae3d.input
+import ae3d.menu
+import ae3d.platform
+import ae3d.hud
+import ae3d.engine (Engine)
+import ae3d.input (Input)
+import ae3d.menu (Menu, MenuStack)
+import farm.rules
+import farm.rules (Ledger)
+import farm.screens
+import farm.screens (Screens)
+
+const TICK = 0.016
+
+var g_hud = null as ptr
+
+// One frame of the menus: as engine_run has it, then the screens' update.
+frame(e: *Engine, sc: *Screens) {
+    inp = engine.engine_input(e)
+    input.poll_frame(inp, TICK)
+    o = engine.engine_hud(e)
+    if o == null {
+        if g_hud == null { g_hud = hud.hud_new() as ptr }
+        o = g_hud as *Hud
+    }
+    menu.process(engine.engine_menus(e), inp, o)
+    screens.update(sc, e)
+}
+
+// A key pressed for a frame and let go for the next.
+tap(e: *Engine, sc: *Screens, key: int) {
+    input.inject_key(engine.engine_input(e), key, true)
+    frame(e, sc)
+    input.inject_key(engine.engine_input(e), key, false)
+    frame(e, sc)
+}
+
+title_then_shop(fw: @keep ptr) {
+    spec.describe(fw, "New Game, then the shop") {
+        e = engine.engine_new()
+        l = rules.ledger()
+        l.money = 2000.0
+        sc = screens.screens(e, l)
+        menus = engine.engine_menus(e)
+        screens.open_title(sc, e, false)
+        frame(e, sc)
+        spec.it("the title is up, New Game in focus") callback {
+            spec.assert_true(menu.top(menus) == sc.title as *Menu, "the title on top")
+        }
+        input.inject_key(engine.engine_input(e), platform.KEY_ENTER, true)
+        frame(e, sc)
+        new_game = sc.want_new
+        input.inject_key(engine.engine_input(e), platform.KEY_ENTER, false)
+        frame(e, sc)
+        spec.it("Enter on it starts a new game and closes the title") callback {
+            spec.assert_true(new_game, "want_new on the frame of the click")
+            spec.assert_false(menu.is_open(menus), "a menu still open")
+        }
+        spec.it("a frame later New Game is not still being clicked") callback {
+            spec.assert_false(sc.want_new, "want_new a frame after")
+        }
+        screens.open_shop(sc, e)
+        frame(e, sc)
+        frame(e, sc)
+        frame(e, sc)
+        spec.it("the shop opened after it stays open") callback {
+            spec.assert_true(menu.top(menus) == sc.shop as *Menu, "the shop on top three frames on")
+        }
+        tap(e, sc, platform.KEY_ENTER)
+        spec.it("and Enter on its first row buys the bigger sack") callback {
+            spec.assert_true(rules.owns(l, "sack2"), "the bigger sack owned")
+            farmtest.assert_near(l.money, 1820.0, 0.001, "money left of $2,000")
+            spec.assert_eq(l.cap, 600, "the sack's capacity")
+        }
+        spec.it("the shop is still open after buying") callback {
+            spec.assert_true(menu.top(menus) == sc.shop as *Menu, "the shop on top")
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the screens (farm.screens) over the engine's menus")
+    title_then_shop(fw)
+    return spec.run_summary(fw)
+}

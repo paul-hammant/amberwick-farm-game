@@ -1,0 +1,97 @@
+// The FOR SALE signs (farm.fieldsigns) through the engine's use layer
+// (ae3d.usable), with no window: an engine made but not run, the signs
+// built for a new farm, and the farmer's eye put in front of them. The seam
+// is ae3d.usable: what it focuses from where, and how long E must be held,
+// on one side; which field the farm sells on the other.
+
+import std.spec
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.usable
+import ae3d.core (Vec3)
+import ae3d.usable (Usables, Action)
+import farm.rules
+import farm.land
+import farm.fieldsigns
+import farm.fieldsigns (FieldSigns)
+
+const TICK = 0.016
+const BARLEY = 1
+
+// The eye `back` metres out in front of field `i`'s sign, and the way to
+// its board.
+eye_before(i: int, back: float) -> (Vec3, Vec3) {
+    x, z, nx, nz = fieldsigns.spot(i)
+    eye = core.vec3(x + nx * back, land.ground_at(x, z) + 1.7, z + nz * back)
+    board = core.vec3(x, land.ground_at(x, z) + 1.3, z)
+    return eye, core.v3_normalize(core.v3_sub(board, eye))
+}
+
+// E held for `seconds` at the focused action: whether it went off. A frame
+// with E up first: usable.hold ignores a key already down when the focus
+// came, so a test that pressed at once would prove nothing about the hold.
+held_for(u: *Usables, a: *Action, seconds: float) -> bool {
+    _up = usable.hold(u, a, false, TICK)
+    t = 0.0
+    while t < seconds {
+        if usable.hold(u, a, true, TICK) { return true }
+        t = t + TICK
+    }
+    return false
+}
+
+signs(fw: @keep ptr) {
+    spec.describe(fw, "the FOR SALE signs on a new farm") {
+        e = engine.engine_new()
+        u = usable.usables_new(4.0)
+        l = rules.ledger()
+        fs = fieldsigns.field_signs(e, u, l)
+        spec.it("the home field, already the farm's, has none") callback {
+            spec.assert_true(list.list_get_raw(fs.actions, 0) == null, "a sign for the home field")
+        }
+        spec.it("every other field has one") callback {
+            k = 1
+            while k < rules.field_count() {
+                spec.assert_true(list.list_get_raw(fs.actions, k) != null, "no sign for field ${k}")
+                k = k + 1
+            }
+        }
+        eye, look = eye_before(BARLEY, 3.0)
+        a = usable.focus(u, eye, look)
+        spec.it("three metres in front of the barley's sign, it is the one in focus") callback {
+            spec.assert_eq(fieldsigns.field_of(fs, a), BARLEY, "the field of the focused sign")
+        }
+        far_eye, far_look = eye_before(BARLEY, 9.0)
+        spec.it("nine metres out, out of reach, nothing is") callback {
+            spec.assert_true(usable.focus(u, far_eye, far_look) == null, "something in focus at 9 m")
+        }
+        spec.it("looking away from it, nothing is") callback {
+            spec.assert_true(usable.focus(u, eye, core.v3_neg(look)) == null, "something in focus looking away")
+        }
+        tapped = held_for(u, a, 0.1)
+        _let_go = usable.hold(u, a, false, TICK)
+        spec.it("a tap of E does not buy a field") callback {
+            spec.assert_false(tapped, "bought with a tap")
+        }
+        spec.it("and let go, the hold starts again") callback {
+            spec.assert_true(usable.hold_progress(u) == 0.0, "the hold kept after letting go")
+        }
+        spec.it("held for 0.6 s, it goes") callback {
+            spec.assert_true(held_for(u, a, 0.62), "not gone after 0.62 s")
+        }
+        _r = usable.hold(u, a, false, TICK)
+        _b = rules.buy(l, rules.shop_row("field:barley"))
+        fieldsigns.take_down(fs, BARLEY)
+        spec.it("bought, its sign comes down and is no longer in focus") callback {
+            spec.assert_true(fieldsigns.field_of(fs, usable.focus(u, eye, look)) != BARLEY, "the barley sign still in focus")
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the FOR SALE signs (farm.fieldsigns) through ae3d.usable")
+    signs(fw)
+    return spec.run_summary(fw)
+}

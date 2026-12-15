@@ -1,0 +1,45 @@
+// The farm's controls as ae3d.input actions, in one place so a test can
+// bind them over the engine's own and read them back without a window.
+//
+// The engine binds its camera's actions first (engine.default_input:
+// forward, strafe, rise, sprint, look, look_x, look_y), and binding is
+// naming: an action bound again under one of those names gets both sets of
+// keys. That is how D/A once cancelled out (the engine's "strafe" is D minus
+// A) and how the right mouse button once moved the clock (the engine's
+// "look" is the right button). Every name here is the farm's own.
+
+import ae3d.input
+import ae3d.platform
+import ae3d.input (Input)
+
+exports (bind_foot, bind_game)
+
+// On foot (farm.player): walk and strafe, turn and tilt with the arrows,
+// run, jump, and Esc to let the mouse go.
+bind_foot(keys: *Input) {
+    input.bind_axis(keys, "foot_walk", platform.KEY_W, platform.KEY_S)
+    input.bind_axis(keys, "foot_strafe", platform.KEY_A, platform.KEY_D)
+    input.bind_axis(keys, "foot_turn", platform.KEY_LEFT, platform.KEY_RIGHT)
+    input.bind_axis(keys, "foot_tilt", platform.KEY_UP, platform.KEY_DOWN)
+    input.bind_key(keys, "foot_run", platform.KEY_LEFT_SHIFT)
+    input.bind_key(keys, "foot_jump", platform.KEY_SPACE)
+    input.bind_key(keys, "foot_unlock", platform.KEY_ESCAPE)
+}
+
+// The game's: swing and gather on the mouse, use, the screens, the camera,
+// the time-of-day look, driving, photo mode, music and pause.
+bind_game(keys: *Input) {
+    input.bind_mouse(keys, "swing", platform.MOUSE_LEFT)
+    input.bind_mouse(keys, "gather", platform.MOUSE_RIGHT)
+    input.bind_key(keys, "use", platform.KEY_E)
+    input.bind_key(keys, "skills", platform.KEY_TAB)
+    input.bind_key(keys, "journal", platform.KEY_J)
+    input.bind_key(keys, "camera", platform.KEY_V)
+    input.bind_key(keys, "daylook", platform.KEY_T)
+    input.bind_axis(keys, "drive", platform.KEY_W, platform.KEY_S)
+    input.bind_axis(keys, "steer", platform.KEY_D, platform.KEY_A)
+    input.bind_key(keys, "brake", platform.KEY_SPACE)
+    input.bind_key(keys, "photo", platform.KEY_P)
+    input.bind_key(keys, "music", platform.KEY_M)
+    input.bind_key(keys, "pause", platform.KEY_ESCAPE)
+}
