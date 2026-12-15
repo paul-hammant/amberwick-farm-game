@@ -109,3 +109,16 @@ flocks, which is why it draws on both.
   after it was added (as Vulkan does), or `model_enable_instancing` on an
   added model could say so; docs/creatures.md could say the order matters.
 
+
+## 9. A creature's head cannot be turned to look at something
+
+ae3d.creatures moves a part only by its motion (NOD, STRIDE, SWAY, WAG,
+FLAP): there is no per-creature turn a game can give a part, so a cow cannot
+turn her head toward the farmer through the flock.
+
+- **Workaround:** farm.life's `cows_look` writes each cow's head instance
+  after the flock has drawn it: the same pivot on the body, turned toward
+  the farmer and lifted from the flock's own grazing nod
+  (`creatures.part_angle`), with `core.model_set_instance_transform`.
+- **In ae3d:** a look target per flock or per creature (`look_at(x, y, z,
+  most, rate)` for a NOD part), as Unity's and Godot's look-at constraints.

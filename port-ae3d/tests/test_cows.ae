@@ -1,0 +1,75 @@
+// The cows looking at the farmer (farm.life): which way a head turns, and
+// when a cow looks. The turn alone, then a small herd with a head stepped
+// by cows_look, with no engine.
+
+import std.spec
+import ae3d.core
+import ae3d.loader
+import ae3d.creatures
+import farm.life
+import farm.life (Life)
+
+extern calloc(count: int, size: int) -> ptr
+
+const PI = 3.14159265
+
+turns(fw: @keep ptr) {
+    spec.describe(fw, "which way a head turns") {
+        spec.it("straight ahead: not at all") callback { spec.assert_near(life.head_turn(0.0, 0.0, 5.0, life.COW_LOOK_MOST), 0.0, 0.0001) }
+        spec.it("a little to her left (+x when facing +z): that much") callback { spec.assert_near(life.head_turn(0.0, 1.0, 5.0, life.COW_LOOK_MOST), 0.19740, 0.0001) }
+        spec.it("square to her side: held to 1.25") callback { spec.assert_near(life.head_turn(0.0, 5.0, 0.0, life.COW_LOOK_MOST), 1.25, 0.0001) }
+        spec.it("and the other side the same") callback { spec.assert_near(life.head_turn(0.0, 0.0 - 5.0, 0.0, life.COW_LOOK_MOST), 0.0 - 1.25, 0.0001) }
+        spec.it("the short way round, not the long (the original turned some heads the wrong way)") callback {
+            // she faces nearly -z (yaw 3.0); he is a little to her right of behind her nose
+            t = life.head_turn(3.0, 0.0 - 0.5, 0.0 - 5.0, 2.0)
+            spec.assert_true(t > 0.0 - 0.5 && t < 0.5)
+            mirror = life.head_turn(0.0 - 3.0, 0.5, 0.0 - 5.0, 2.0)
+            spec.assert_true(mirror > 0.0 - 0.5 && mirror < 0.5)
+        }
+    }
+}
+
+looking(fw: @keep ptr) {
+    spec.describe(fw, "when a cow looks") {
+        w = heap.new(Life)
+        head = loader.cube(0.4)
+        _i = core.model_enable_instancing(head, life.COWS)
+        w.cows = creatures.herd(loader.cube(1.0), life.COWS) {
+            part(loader.cube(0.1), 0.0, 0.0, 0.0, creatures.STILL)
+            part(head, 0.0, 1.15, 0.95, creatures.NOD)
+        } as ptr
+        w.cow_look = calloc(life.COWS, 8)
+        k = 0
+        while k < life.COWS {
+            creatures.set_position(w.cows as *Flock, k, core.vec3((k as float) * 30.0, 0.0, 0.0))
+            k = k + 1
+        }
+        near_first = core.vec3(0.0, 0.0, 6.0)
+        life.cows_look(w, 0.1, near_first)
+        spec.it("the one 6 m from him starts to look") callback {
+            a = (w.cow_look as float[])[0]
+            spec.assert_true(a > 0.0 && a < 1.0)
+        }
+        spec.it("the one 30 m off does not") callback { spec.assert_near((w.cow_look as float[])[1], 0.0, 0.0001) }
+        k = 0
+        while k < 30 {
+            life.cows_look(w, 0.1, near_first)
+            k = k + 1
+        }
+        spec.it("after a few seconds she is looking") callback { spec.assert_near((w.cow_look as float[])[0], 1.0, 0.01) }
+        k = 0
+        while k < 30 {
+            life.cows_look(w, 0.1, core.vec3(500.0, 0.0, 500.0))
+            k = k + 1
+        }
+        spec.it("and when he goes, she looks away") callback { spec.assert_near((w.cow_look as float[])[0], 0.0, 0.01) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the cows looking (farm.life)")
+    turns(fw)
+    looking(fw)
+    return spec.run_summary(fw)
+}

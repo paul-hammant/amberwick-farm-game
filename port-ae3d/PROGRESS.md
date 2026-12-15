@@ -384,8 +384,11 @@ missing.
    following; put a step behind the farmer if he falls 14 m back. The hens
    keep 2 m clear of his pusher always. Biscuit keeps the port's name (the
    original's is Bramble). `AMBERWICK_DOG_LOG=1` prints what he is doing.
-   Partial: the cows do not turn their heads to look or block the
-   farmer; no dust or pollen motes.
+   The cows lift their heads and turn them to look at the farmer within
+   12 m (held to 1.25 rad, the short way round: the original turned some the
+   wrong way); he bumps into a cow and slides round her (a kinematic capsule
+   on her, which his character controller is stopped by) rather than walking
+   through. Partial: no dust or pollen motes.
 8. Weather, time and sky: done (the running day and night, T for the time,
    lit windows, the lamps and the lantern, fireflies, shooting stars, sleep
    with the morning report, showers and storms with thunder, growth and bites
@@ -457,6 +460,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_dodge (17) | farm.machines + farm.life over ae3d.creatures, no engine | each machine's reach from what it is doing; who is pushed out how far; how far each kind flees; nothing fled once it stops |
 | test_coop (18) | farm.life + farm.dressing over ae3d.creatures, headless | in at the door at dusk, the late ones put in, the door shut only once all are in, nothing laid from inside, out one at a time once the door is up; the door sliding |
 | test_dog (23) | farm.life over ae3d.creatures, headless | the order of his habits; the chase (not at night, not with the farmer still, not a hen in the coop, the bark, how long, the scatter, the next one, a ride ends it); out of the house, settling at his bed and staying, catching up |
+| test_cows (9) | farm.life over ae3d.creatures, no engine | which way a head turns (held, the short way round); a cow looking while he is near, not when far, looking away when he goes |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound
