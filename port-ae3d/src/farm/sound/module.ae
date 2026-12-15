@@ -9,6 +9,8 @@ import ae3d.engine
 import ae3d.dsp
 import ae3d.synth
 
+extern sin(x: float) -> float
+
 struct Sounds {
     mixer: ptr
     player: ptr
@@ -28,6 +30,12 @@ struct Sounds {
     thunder: ptr
     music: ptr
     bass: ptr
+    step: ptr
+    bird: ptr
+    cricket: ptr
+    bird_clock: float
+    cricket_clock: float
+    step_clock: float
     music_clock: float
     music_step: int
     volume: float
@@ -184,6 +192,29 @@ sounds(e: *Engine) -> *Sounds {
         adsr(0.05, 1.2, 0.3, 1.0)
         gain(0.06)
     } as ptr
+    // a footstep: a soft thud and the crunch of dry ground
+    s.step = synth.voice(m, "world") {
+        brown(1.0)
+        white(0.3)
+        lowpass(900.0)  tag("ground")
+        adsr(0.002, 0.06, 0.0, 0.04)
+        gain(0.10)
+    } as ptr
+    // a bird: a quick whistled chirp, its pitch thrown each time
+    s.bird = synth.voice(m, "ambience") {
+        sine(2600.0)  sweep(1.35, 0.09)
+        sine(5200.0, 0.15)
+        adsr(0.005, 0.07, 0.0, 0.04)
+        gain(0.035)
+    } as ptr
+    // a cricket: a rapid chirp of a high pulse
+    s.cricket = synth.voice(m, "ambience") {
+        square(4400.0, 1.0, 0.2)
+        bandpass(4400.0, 8.0)
+        lfo(28.0, 1.0)
+        adsr(0.01, 0.15, 0.0, 0.05)
+        gain(0.02)
+    } as ptr
     s.volume = 1.0
     s.mixer = m as ptr
     s.player = synth.play(e, m) as ptr
@@ -318,4 +349,32 @@ set_volume(s: *Sounds, v: float) {
     synth.set_bus_volume(m, "world", v)
     synth.set_bus_volume(m, "ui", v)
     synth.set_bus_volume(m, "music", v)
+}
+
+// A frame of the country's sounds: footsteps at the walker's pace (`speed`,
+// m/s, 0 standing; `soft` on grass), birds by day, crickets by night.
+country(s: *Sounds, delta: float, speed: float, night: float, raining: bool, t: float) {
+    if speed > 0.4 {
+        s.step_clock = s.step_clock - delta
+        if s.step_clock <= 0.0 {
+            s.step_clock = 1.25 / (0.6 + speed * 0.45)
+            synth.set_pitch(s.step as *SynthVoice, 0.85 + 0.3 * (0.5 + 0.5 * sin(t * 17.0)))
+            synth.trigger(s.step as *SynthVoice, 0.02)
+        }
+    }
+    if night < 0.4 && !raining {
+        s.bird_clock = s.bird_clock - delta
+        if s.bird_clock <= 0.0 {
+            s.bird_clock = 0.15 + (0.5 + 0.5 * sin(t * 3.7)) * 2.4
+            synth.set_pitch(s.bird as *SynthVoice, 0.8 + 0.5 * (0.5 + 0.5 * sin(t * 11.3)))
+            synth.trigger(s.bird as *SynthVoice, 0.03)
+        }
+    }
+    if night > 0.6 && !raining {
+        s.cricket_clock = s.cricket_clock - delta
+        if s.cricket_clock <= 0.0 {
+            s.cricket_clock = 0.45 + (0.5 + 0.5 * sin(t * 2.3)) * 0.6
+            synth.trigger(s.cricket as *SynthVoice, 0.12)
+        }
+    }
 }

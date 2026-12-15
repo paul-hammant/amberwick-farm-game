@@ -110,7 +110,7 @@ daytime(e: *Engine, hour: float, held: bool) -> *Daytime {
     // fireflies: little glowing specks drifting low over the home field
     fm = loader.cube(0.05)
     core.model_matte(fm, 0.9, 1.0, 0.4)
-    core.model_set_emissive(fm, 0.85, 1.0, 0.35, 6.0)
+    core.model_set_emissive(fm, 0.75, 1.0, 0.25, 2.2)
     core.model_set_casts_shadow(fm, false)
     engine.engine_add_model(e, fm)
     d.fireflies = creatures.flock(fm, 90) {

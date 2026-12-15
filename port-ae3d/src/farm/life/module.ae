@@ -793,6 +793,22 @@ update(w: *Life, delta: float, feet: Vec3, moving: bool, machine: Vec3, fields: 
     creatures.advance(delta)
 }
 
+// Night: the hens home to the coop, the butterflies at rest; morning, out.
+evening(w: *Life, night: bool) {
+    h = w.hens as *Flock
+    if night {
+        creatures.arrive(h, COOP_X + 0.5, 0.0, COOP_Z + 1.0, 3.0, 3.0)
+    } else {
+        creatures.arrive_off(h)
+    }
+    b = w.butterflies as *Flock
+    k = 0
+    while k < creatures.part_count(b) {
+        creatures.part_model(b, k).visible = !night
+        k = k + 1
+    }
+}
+
 // An egg laid where a hen is.
 lay(w: *Life) {
     at = w.egg_at as float[]

@@ -53,6 +53,8 @@ import farm.minimap
 import farm.minimap (Marks)
 import farm.savegame
 import farm.savegame (SaveWorld)
+import farm.avatar
+import farm.avatar (Avatar)
 import ae3d.persist
 import std.json
 import ae3d.car
@@ -112,6 +114,10 @@ struct Farm {
     tip_clock: float
     won: bool
     scripted: bool      // a run with no keyboard (AE3D_FRAMES)
+    avatar: ptr         // *Avatar: the farmer seen from outside
+    third: bool         // V on foot: the third-person camera
+    third_at: Vec3      // its place, smoothed
+    was_night: bool
     hour: float
     time: float
     demo: int
@@ -258,6 +264,8 @@ start(state: ptr, go: *GameObject) {
         action_angle(1.4)
     } as ptr
     f.fishing = fishing.fishing(e) as ptr
+    f.avatar = avatar.avatar(e) as ptr
+    f.third = core.env_int("AMBERWICK_THIRD", 0) != 0
     // the Big Harvest bell on the ridge, once bought
     f.finale = finale.finale(e) as ptr
     bell_spot = engine.object(e, "Bell", null)
@@ -719,12 +727,13 @@ leave(f: *Farm, e: *Engine) {
     sound.engine(f.sounds as *Sounds, false, 0.0)
     f.driving = null
     sc = f.scythe as *Scythe
-    viewmodel.viewmodel_set_visible(sc.vm as *ViewModel, true)
     p = f.player as *Player
     side = machines.world(m, core.vec3(0.0 - 2.4, 0.0, 0.0))
     behaviour.object_set_position(p.body as *GameObject, core.vec3(side.x, land.ground_at(side.x, side.z) + 1.0, side.z))
     fwd = machines.forward(m)
     p.yaw = core.atan2_of(0.0 - fwd.x, 0.0 - fwd.z)
+    avatar.show(f.avatar as *Avatar, f.third)
+    viewmodel.viewmodel_set_visible(sc.vm as *ViewModel, !f.third)
     if f.tractor_use != null { usable.action_enabled(f.tractor_use, true) }
     if f.combine_use != null { usable.action_enabled(f.combine_use, true) }
 }
@@ -896,6 +905,45 @@ field_chip(f: *Farm, at: Vec3, delta: float) {
     }
 }
 
+// The third-person view (V on foot): the farmer seen from behind and above,
+// the camera slid in front of anything solid between them; the scythe in
+// his hand instead of the view-model.
+third_person(f: *Farm, e: *Engine, delta: float) {
+    p = f.player as *Player
+    a = f.avatar as *Avatar
+    sy = f.scythe as *Scythe
+    want_shown = f.third && !f.photo
+    if want_shown != a.shown {
+        avatar.show(a, f.third)
+        viewmodel.viewmodel_set_visible(sy.vm as *ViewModel, !f.third && !f.photo)
+    }
+    if !f.third { return }
+    if f.photo && !a.shown { avatar.show(a, true) }
+    feet = player.feet(p)
+    swing = 0.0 - 1.0
+    if scythe.swinging(sy) { swing = sy.swing_t / sy.swing_len }
+    keys = engine.engine_input(e)
+    gathering = input.held(keys, "gather") || f.demo == 1 && f.time > 3.0
+    avatar.place(a, feet, p.yaw, p.speed, delta, swing, gathering, false)
+    fwd = player.forward(p)
+    want = core.vec3(feet.x - fwd.x * 4.6, feet.y + 2.6 - p.pitch * 1.5, feet.z - fwd.z * 4.6)
+    k = core.clampf(delta * 6.0, 0.0, 1.0)
+    f.third_at = core.v3_lerp(f.third_at, want, k)
+    if core.v3_len(core.v3_sub(f.third_at, want)) > 8.0 { f.third_at = want }
+    head = core.vec3(feet.x, feet.y + 1.5, feet.z)
+    to_cam = core.v3_sub(f.third_at, head)
+    reach = core.v3_len(to_cam)
+    shown = f.third_at
+    if reach > 0.3 {
+        dir = core.v3_mul(to_cam, 1.0 / reach)
+        hit = physics.ray_static_distance(physics.of(e), head, dir, reach)
+        if hit >= 0.0 && hit < reach { shown = core.v3_add(head, core.v3_mul(dir, hit - 0.3)) }
+    }
+    cam = engine.engine_camera(e)
+    core.camera_set_position(cam, shown)
+    core.camera_look_at(cam, core.v3_add(head, core.v3_add(core.v3_mul(p.look, 3.0), core.vec3(0.0, 0.0 - 0.3, 0.0))))
+}
+
 // What the minimap marks this frame.
 marks(f: *Farm) -> Marks {
     far = core.vec3(9999.0, 0.0, 9999.0)
@@ -1032,6 +1080,13 @@ update(state: ptr, go: *GameObject, delta: float) {
     gamehud.fade(f.hud as *GameHud, d.fade)
     gust = 0.35 + 0.25 * core.sin_of(f.time * 0.13)
     sound.wind(s, gust)
+    walk_speed = 0.0
+    if f.player != null && f.driving == null { walk_speed = (f.player as *Player).speed }
+    sound.country(s, delta, walk_speed, d.night, daytime.raining(d), f.time)
+    if f.life != null && (daytime.night(d) != f.was_night || f.time < 0.1) {
+        f.was_night = daytime.night(d)
+        life.evening(f.life as *Life, f.was_night)
+    }
     if f.scene != null { scenery.update(f.scene as *Scenery, delta, 0.6, 0.0 - 0.8, gust) }
 
     prompt_key = ""
@@ -1057,6 +1112,13 @@ update(state: ptr, go: *GameObject, delta: float) {
     if f.driving != null {
         prompt_key, prompt_label, prompt_price = drive(f, e, delta, menu_open)
         dm = f.driving as *Machine
+        av = f.avatar as *Avatar
+        in_cab = f.cam_mode != 1
+        if in_cab != av.shown { avatar.show(av, in_cab) }
+        seat = machines.world(dm, core.vec3(0.0, 0.32, 0.7))
+        if dm.kind == machines.COMBINE { seat = machines.world(dm, core.vec3(0.0, 1.55, 0.0 - 0.95)) }
+        fwd_m = machines.forward(dm)
+        avatar.place(av, seat, core.atan2_of(0.0 - fwd_m.x, 0.0 - fwd_m.z), 0.0, delta, 0.0 - 1.0, false, true)
         title = "TRAILER"
         if dm.kind == machines.COMBINE { title = "GRAIN TANK" }
         gamehud.machine(f.hud as *GameHud, title, dm.load, dm.cap)
@@ -1080,6 +1142,8 @@ update(state: ptr, go: *GameObject, delta: float) {
         if input.pressed(keys, "journal") || (f.demo == 5 && f.time > 1.0) { screens.open_journal(sc, e) }
         if f.demo == 3 && f.time > 1.0 { screens.open_shop(sc, e) }
         player.step(p, e, delta)
+        if input.pressed(keys, "camera") && !menu_open { f.third = !f.third }
+        third_person(f, e, delta)
         f.since_swing = f.since_swing + delta
         f.locked_wait = f.locked_wait - delta
         if scythe.step(sy, delta) {
@@ -1255,7 +1319,7 @@ update(state: ptr, go: *GameObject, delta: float) {
     gamehud.draw(f.hud as *GameHud, e, l, prompt_key, prompt_label, prompt_price, hold, f.photo, delta)
     if !f.photo {
         fishing.draw(fi, e)
-        minimap.draw(e, l, marks(f))
+        if core.env_int("AMBERWICK_MINIMAP", 1) != 0 { minimap.draw(e, l, marks(f)) }
     }
 }
 

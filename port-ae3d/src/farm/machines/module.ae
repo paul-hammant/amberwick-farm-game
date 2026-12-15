@@ -31,6 +31,7 @@ import ae3d.car (Car)
 import ae3d.overlap
 import ae3d.overlap (Overlaps)
 import ae3d.ribbons
+import ae3d.ribbons (Ribbon)
 import ae3d.particles
 import farm.vox
 import farm.vox (VoxModel)
@@ -78,10 +79,15 @@ struct Machine {
     arm_out: float             // 0 stowed .. 1 swung out
     pouring: float             // seconds of pour left
     marker: ptr                // *Model: the chute, for the straw rows to follow
-    straw: ptr                 // *Ribbon
+    straw: ptr                 // list of *Ribbon: the straw rows, one a run of cutting
+    straw_k: int               // the row being laid
+    straw_x: float             // where its last point is
+    straw_z: float
     driven: bool
     seen_cut: int              // plants cut this frame
 }
+
+const STRAW_ROWS = 24
 
 // The chassis's frame: forward is -z, the ground 0.5 m under its middle.
 const RIDE = 0.5
@@ -294,15 +300,22 @@ machine(e: *Engine, kind: int, at: Vec3, yaw: float) -> *Machine {
         pusher_follow(behaviour.object_transform(o), 0.0)
     }
     if kind == COMBINE {
-        r = ribbons.ribbon(0.9) {
-            ribbon_ground(straw_ground, null)
-            ribbon_colour(0.62, 0.50, 0.26)
-            ribbon_fade(240.0)
-            ribbon_spacing(0.6)
-            ribbon_follow(pm)
+        // the straw rows: a ribbon a run of cutting, laid at the chute
+        m.straw = list.list_new()
+        k = 0
+        while k < STRAW_ROWS {
+            r = ribbons.ribbon(0.9) {
+                ribbon_ground(straw_ground, null)
+                ribbon_colour(0.62, 0.50, 0.26)
+                ribbon_ends(0.8)
+            }
+            engine.engine_add_model(e, ribbons.ribbon_model(r))
+            list.list_add_raw(m.straw, r as ptr)
+            k = k + 1
         }
-        engine.engine_add_model(e, ribbons.ribbon_model(r))
-        m.straw = r as ptr
+        m.straw_k = 0
+        m.straw_x = 99999.0
+        m.straw_z = 99999.0
     }
     place_body(m)
     return m
@@ -352,9 +365,7 @@ place_body(m: *Machine) {
         // the tank's heap shows over its rim as it fills
         h = 0.05 + full * 0.55
         place_load(m, world(m, core.vec3(0.0, 2.45 + h * 0.5, 0.9)), q, core.vec3(1.9 * (0.6 + 0.4 * full), h, 2.2 * (0.6 + 0.4 * full)))
-        // the chute, where the straw falls
-        p = world(m, core.vec3(0.0, 0.0, 2.6))
-        core.model_set_position(m.marker as *Model, p.x, land.ground_at(p.x, p.z), p.z)
+
     } else {
         h = 0.02 + full * 0.62
         place_load(m, world(m, core.vec3(0.0, 0.31 + h * 0.5, 3.6)), q, core.vec3(1.6, h, 2.7))
@@ -480,8 +491,27 @@ unload(m: *Machine, l: *Ledger) -> float {
 
 full(m: *Machine) -> bool { return m.load >= m.cap }
 
+// The straw from the chute while it cuts: on along the row, or a new row
+// where it starts again away from the last.
+lay_straw(m: *Machine) {
+    if m.straw == null || m.seen_cut <= 0 { return }
+    p = world(m, core.vec3(0.0, 0.0, 2.6))
+    dx = p.x - m.straw_x
+    dz = p.z - m.straw_z
+    d2 = dx * dx + dz * dz
+    if d2 < 0.36 { return }
+    if d2 > 6.25 {
+        m.straw_k = (m.straw_k + 1) % STRAW_ROWS
+        ribbons.ribbon_clear(list.list_get_raw(m.straw, m.straw_k) as *Ribbon)
+    }
+    ribbons.ribbon_extend(list.list_get_raw(m.straw, m.straw_k) as *Ribbon, p.x, p.z)
+    m.straw_x = p.x
+    m.straw_z = p.z
+}
+
 // A frame: the body placed, the reel turned, the arm swung.
 update(m: *Machine, delta: float) {
+    lay_straw(m)
     m.reel = m.reel + delta * (1.0 + speed(m) * 0.8)
     want = 0.0
     if m.pouring > 0.0 { want = 1.0 }
