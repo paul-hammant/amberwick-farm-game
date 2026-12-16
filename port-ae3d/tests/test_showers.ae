@@ -11,6 +11,8 @@ import ae3d.engine
 import ae3d.weather
 import ae3d.core (Vec3, Model)
 import ae3d.weather (Weather)
+import ae3d.skypalette
+import ae3d.skypalette (Palette)
 import farm.daytime
 import farm.daytime (Daytime)
 
@@ -32,7 +34,7 @@ frames(d: *Daytime, e: *Engine, seconds: float) {
 }
 
 sky(d: *Daytime) -> *Weather { return d.sky as *Weather }
-sun(e: *Engine) -> float { return engine.engine_light(e).intensity }
+sunlight(e: *Engine) -> float { return engine.engine_light(e).intensity }
 
 // A day held at `hour`, a frame on so the sun is up.
 day_at(hour: float) -> *Daytime {
@@ -48,7 +50,7 @@ shower(fw: @keep ptr) {
         e = engine.engine_new()
         d = daytime.daytime(e, 13.0, true)
         frame(d, e)
-        dry_sun = sun(e)
+        dry_sun = sunlight(e)
         spec.it("the day starts dry") callback {
             spec.assert_false(daytime.raining(d))
             spec.assert_eq(weather.weather_kind(sky(d)), weather.CLEAR)
@@ -76,7 +78,7 @@ shower(fw: @keep ptr) {
             spec.assert_near(d.rain, 0.75, 0.0001)
             spec.assert_near(weather.weather_intensity(sky(d)), 0.75, 0.0001)
         }
-        spec.it("under its cloud the sun is dimmed") callback { spec.assert_true(sun(e) < dry_sun * 0.8) }
+        spec.it("under its cloud the sun is dimmed") callback { spec.assert_true(sunlight(e) < dry_sun * 0.8) }
         frame(d, e)
         a = weather.weather_particle(sky(d), 10)
         frame(d, e)
@@ -104,7 +106,7 @@ shower(fw: @keep ptr) {
         frames(d, e, 2.0)
         spec.it("and the sky is clear, the sun back") callback {
             spec.assert_eq(weather.weather_kind(sky(d)), weather.CLEAR)
-            spec.assert_near(sun(e), dry_sun, 0.001)
+            spec.assert_near(sunlight(e), dry_sun, 0.001)
         }
         frames(d, e, 100.0)
         spec.it("the rainbow fades after its hundred seconds") callback { spec.assert_false(rainbow_shown(d)) }
@@ -197,6 +199,54 @@ asked_for(fw: @keep ptr) {
     }
 }
 
+// The hour's look as the game's: a warm tint over the sky, a long haze.
+noon_look() -> *Palette {
+    return skypalette.palette() {
+        key(12.0) {
+            sun(1.0, 0.97, 0.90, 1.0)
+            tint(1.0, 0.86, 0.62, 0.2)
+            fog(0.80, 0.86, 0.92)
+            fog_range(200.0, 2000.0)
+        }
+    }
+}
+
+under_palette(fw: @keep ptr) {
+    spec.describe(fw, "under the hour's palette, as the game is") {
+        e = engine.engine_new()
+        d = daytime.daytime(e, 12.0, true)
+        daytime.use_palette(d, noon_look())
+        frame(d, e)
+        dry_sun = sunlight(e)
+        spec.it("dry, the sky is the hour's: its warm tint, its long haze") callback {
+            spec.assert_near(engine.engine_sky_overcast(e), 0.2, 0.0001)
+            spec.assert_near(engine.engine_fog(e).end, 2000.0, 0.01)
+        }
+        daytime.start_weather(d, "storm")
+        frames(d, e, 5.0)
+        spec.it("in a storm the sky goes over to the storm's grey") callback {
+            spec.assert_true(engine.engine_sky_overcast(e) > 0.95)
+            spec.assert_near(engine.engine_sky_overcast_color(e).x, 0.40, 0.0001)
+            spec.assert_near(engine.engine_sky_overcast_color(e).z, 0.47, 0.0001)
+        }
+        spec.it("the haze closes in, dark") callback {
+            spec.assert_true(engine.engine_fog(e).end < 700.0)
+            spec.assert_true(engine.engine_fog(e).color.x < 0.4)
+        }
+        spec.it("the cloud covers the sky") callback { spec.assert_near(engine.engine_clouds(e), 1.0, 0.0001) }
+        spec.it("the hour's sun is dimmed under it") callback { spec.assert_true(sunlight(e) < dry_sun * 0.5) }
+        d.showering = false
+        d.storm = false
+        frames(d, e, 15.0)
+        spec.it("dried out, the hour's sky is back") callback {
+            spec.assert_eq(weather.weather_kind(sky(d)), weather.CLEAR)
+            spec.assert_near(engine.engine_sky_overcast(e), 0.2, 0.0001)
+            spec.assert_near(engine.engine_fog(e).end, 2000.0, 0.01)
+            spec.assert_near(sunlight(e), dry_sun, 0.0001)
+        }
+    }
+}
+
 main() {
     fw = spec.init()
     println("the showers (farm.daytime)")
@@ -204,5 +254,6 @@ main() {
     night(fw)
     storm(fw)
     asked_for(fw)
+    under_palette(fw)
     return spec.run_summary(fw)
 }

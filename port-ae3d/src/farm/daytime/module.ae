@@ -24,6 +24,8 @@ import ae3d.engine
 import ae3d.loader
 import ae3d.weather
 import ae3d.weather (Weather)
+import ae3d.skypalette
+import ae3d.skypalette (Palette)
 import ae3d.creatures
 import ae3d.creatures (Flock)
 import farm.vox
@@ -66,6 +68,14 @@ struct Daytime {
     star_from: Vec3
     star_to: Vec3
     sky: ptr                   // *Weather
+    palette: ptr               // *Palette: the hour's look, or null for the bare hour
+    // the sky the weather last set (its fog, cloud and overcast), laid
+    // again each frame over the palette's, which sets its own every frame
+    wet_fog: Fog
+    wet_clouds: float
+    wet_cloud_wind: float
+    wet_overcast: float
+    wet_tint: Vec3
     rain: float                // 0 dry .. 1 pouring
     storm: bool
     shower_clock: float        // seconds to the next change of weather
@@ -273,7 +283,12 @@ update(d: *Daytime, e: *Engine, delta: float, hip: Vec3, eye: Vec3) {
             d.day_turned = true
         }
     }
-    engine.engine_set_time_of_day(e, d.hour)
+    // the hour's look first, sun, tint and fog; the weather goes over it
+    if d.palette != null {
+        skypalette.palette_apply(d.palette as *Palette, e, d.hour)
+    } else {
+        engine.engine_set_time_of_day(e, d.hour)
+    }
     d.night = night_of(d.hour)
     lit = d.night > 0.3
     k = d.night
@@ -286,8 +301,11 @@ update(d: *Daytime, e: *Engine, delta: float, hip: Vec3, eye: Vec3) {
     if win.cubes != null { (win.cubes as *Model).visible = lit }
     (d.firefly_model as *Model).visible = d.night > 0.6 && d.rain < 0.2
     shooting_star(d, delta, eye)
-    showers(d, delta, eye)
+    showers(d, e, delta, eye)
 }
+
+// The hour's look from the palette, laid each frame under the weather.
+use_palette(d: *Daytime, p: *Palette) { d.palette = p as ptr }
 
 shooting_star(d: *Daytime, delta: float, eye: Vec3) {
     sm = d.star as *Model
@@ -320,7 +338,7 @@ shooting_star(d: *Daytime, delta: float, eye: Vec3) {
 
 // The showers: every few minutes rain (now and then a storm) for a minute
 // or two, eased in and out; a rainbow after one ends by day.
-showers(d: *Daytime, delta: float, eye: Vec3) {
+showers(d: *Daytime, e: *Engine, delta: float, eye: Vec3) {
     w = d.sky as *Weather
     d.shower_clock = d.shower_clock - delta
     if d.shower_clock <= 0.0 {
@@ -351,9 +369,12 @@ showers(d: *Daytime, delta: float, eye: Vec3) {
     } else if weather_changed(w, rain_kind(d), d.rain) || (d.rain == want && weather.weather_intensity(w) != d.rain) {
         weather.weather_set(w, rain_kind(d), d.rain)
         weather.weather_set_wind(w, core.vec3(0.6, 0.0, 0.0 - 0.8), 6.0 + 8.0 * d.rain)
-    } else if !flash {
+        keep_wet_sky(d, e)
+    } else {
         // the hour's sun (set afresh each frame) dimmed under the cloud
-        weather.weather_relight(w)
+        if !flash { weather.weather_relight(w) }
+        // and the hour's sky (likewise) greyed under it
+        if w.kind != weather.CLEAR { wet_sky(d, e) }
     }
     // thunder a moment after each flash
     if flash && d.thunder_wait <= 0.0 { d.thunder_wait = 0.6 + rnd() * 1.4 }
@@ -392,6 +413,22 @@ showers(d: *Daytime, delta: float, eye: Vec3) {
 raining(d: *Daytime) -> bool { return d.rain > 0.25 }
 
 // The rain's kind: a storm once a stormy shower comes down hard.
+// The sky the weather has just set, kept to lay again.
+keep_wet_sky(d: *Daytime, e: *Engine) {
+    d.wet_fog = engine.engine_fog(e)
+    d.wet_clouds = engine.engine_clouds(e)
+    d.wet_cloud_wind = engine.engine_cloud_wind(e)
+    d.wet_overcast = engine.engine_sky_overcast(e)
+    d.wet_tint = engine.engine_sky_overcast_color(e)
+}
+
+// The kept wet sky laid over the hour's.
+wet_sky(d: *Daytime, e: *Engine) {
+    engine.engine_set_fog(e, d.wet_fog)
+    engine.engine_set_clouds(e, d.wet_clouds, d.wet_cloud_wind)
+    engine.engine_set_sky_overcast(e, d.wet_overcast, d.wet_tint)
+}
+
 rain_kind(d: *Daytime) -> int {
     if d.storm && d.rain > 0.6 { return weather.STORM }
     return weather.RAIN

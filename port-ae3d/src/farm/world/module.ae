@@ -9,7 +9,6 @@ import ae3d.core
 import ae3d.engine
 import ae3d.input
 import ae3d.ribbons
-import ae3d.skypalette
 import farm.game
 import farm.game (Farm)
 import farm.news
@@ -38,7 +37,6 @@ sky(f: *Farm, e: *Engine, delta: float) {
     hip = core.v3_add(eye_now, core.vec3(0.3, 0.0 - 0.8, 0.0))
     daytime.update(d, e, delta, hip, eye_now)
     f.hour = d.hour
-    skypalette.palette_apply(f.palette as *Palette, e, f.hour)
 }
 
 // The rest of the valley's frame.

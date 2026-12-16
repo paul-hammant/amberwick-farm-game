@@ -263,16 +263,18 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
   was set afresh every frame, which scattered the drops anew, so they never
   fell, and cut each flash to one frame, so the thunder never came; it is
   set now only when the rain has changed, and the hour's sun dimmed under
-  the cloud in between.) Crops and honey grow by the rain
+  the cloud in between. And the hour's palette was laid after the weather
+  each frame, so its tint, its haze and its full sun painted over the
+  storm: the sky stayed blue and the farm bright. The day now lays the
+  palette first and the weather's sky, kept from when it was last set,
+  over it.) Crops and honey grow by the rain
   (2.5 times, and slower). A shower ending by day leaves a seven-band
   rainbow east-north-east, opposite the low sun, for a minute or two.
 - HUD: the day and the hour beside the level.
 - Debug: `AMBERWICK_WEATHER=rain`, `storm`, `rainbow`; `AMBERWICK_DEMO=9`
   goes to bed (stand in front of it).
 - Shots: shots/w-night, w-fireflies, w-rain (a storm), w-rainbow, w-morning,
-  w-storm-falling.
-- Left: a storm's sky stays blue with white cloud (as it did before the fix
-  above): the hour sets the sky each frame over the weather's overcast.
+  w-storm-falling, w-shower (a plain shower, a lighter grey).
 
 ## Phase 9: the rest (done)
 
@@ -499,7 +501,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_harvest (36) | farm.harvest on real fields (farm.crops) over ae3d.overlap, headless | a swing cuts the ripe wheat in its arc and no more, the grain lies, gathering takes it (no more than asked, no more than fits), a field not bought is not cut but named, stubble then shoot then gold, golden ears into golden grain, the bell cuts every owned field and no other, a machine keeps or drops, a pumpkin picked only once its field is bought and never cut |
 | test_fishing (35) | farm.fishing, headless | the cast (how far, which way, on the water), rain's sooner bites, too early, the bite's 0.8 s, the green's width, the marker there and back, landed into the sack and said, missed, the 8 s reel, perch over trout over carp, the koi about one in thirty and counted, the rod put away |
 | test_crows (29) | farm.life's crows on real fields, headless | only to an owned field with a crop (not one for sale, not pumpkins), into its middle half, down within 8 m, eating at once and every 0.6 s, three clumps a bite, only under them, to regrowing stubble and no grain; off at the farmer within 10 m, a machine within 16 m, of their own accord after 90 s; the Scarecrow at 60 m; gone at 250 m or 30 s, back in 150-270 s |
-| test_showers (26) | farm.daytime over ae3d.weather, headless | when a shower comes and how long, eased in and out, a plain shower at 0.75, the sun dimmed, the drops falling, a rainbow after one by day (not while it rains, not at night, gone after 100 s), the storm over 0.6, flashes of three frames, thunder after each within 0.6-2 s, AMBERWICK_WEATHER |
+| test_showers (32) | farm.daytime over ae3d.weather, headless | when a shower comes and how long, eased in and out, a plain shower at 0.75, the sun dimmed, the drops falling, a rainbow after one by day (not while it rains, not at night, gone after 100 s), the storm over 0.6, flashes of three frames, thunder after each within 0.6-2 s, AMBERWICK_WEATHER; under the game's palette the storm's grey sky, dark short haze, full cloud and dimmed sun win over the hour's, and the hour's sky comes back after |
 | test_climb_down (14) | farm.machines + farm.demos, headless with physics | where he steps down (the machine's left, on the ground, turned or not, off the combine), facing the machine's way, the machine parked; demo 15 climbs down once, at 4 s |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 

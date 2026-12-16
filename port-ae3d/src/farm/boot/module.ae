@@ -147,6 +147,7 @@ farm(f: *Farm, e: *Engine) -> *Boot {
             p = day_palette()
             skypalette.palette_apply(p, e, f.hour)
             f.palette = p as ptr
+            daytime.use_palette(f.day as *Daytime, p)
 
             cam = engine.engine_camera(e)
             core.camera_set_fov(cam, 70.0)
