@@ -1,4 +1,88 @@
-# Amberwick Farm
+# Amberwick Farm, ported to Aether and ae3d
+
+This fork is a port of Code Bear's three.js farm game to [ae3d](https://github.com/aether-lang-dev/ae3d), a 3D engine written in [Aether](https://github.com/aether-lang-dev/aether). The port is a native program in [`port-ae3d/`](port-ae3d/). The original browser game is still here, untouched, in `src/`, and its README is kept [below](#the-original-readme).
+
+![The farm at golden hour, Vulkan](port-ae3d/shots/f-golden-vk.png)
+
+Branches: `aether-port` is the port; `upstream` is the original repo as Code Bear published it.
+
+## The two versions, side by side
+
+Measured on one machine (Apple M6, 32 GB, macOS 27.4) on 2026-12-16.
+
+| | Original (three.js) | Port (Aether + ae3d) |
+|---|---|---|
+| Language | JavaScript modules | Aether, compiled through C to a native binary |
+| Runs in | a browser, over WebGL | its own window, on Vulkan (MoltenVK on macOS) or OpenGL 4.1 |
+| Hand-written game code | 52,326 lines in 75 files, plus 1,249 of CSS | about 13,400 lines in 43 files |
+| Generated code | none | 29,828 lines: the crop shader's SPIR-V as a table |
+| Tests | none | 24 suites, 507 cases, 3,371 lines |
+| Engine underneath | three.js r187, 84,000 lines vendored (2.2 MB) | ae3d, 350,000 lines of Aether, plus aephysics, 64,000 |
+| Build | none: serve the folder | `./build.sh`, 38 s from clean |
+| What ships | 89 files, 4.8 MB (game plus three.js) | one 11.8 MB binary, plus ae3d's `resources/` folder at run time |
+| Memory | about 350 MB on top of a running browser | 485 MB resident on Vulkan, 565 MB on OpenGL |
+| Frame rate | 30 fps in the app's embedded browser pane | Vulkan 109 to 120 fps; OpenGL about 25 |
+| Asset files | none | none |
+| Saves | the browser's local storage | a text file, `amberwick.save` |
+
+How to read those numbers:
+
+- **Lines.** The port is about a quarter of the original's hand-written size. Most of the gap is the engine: ae3d supplies weather, a day and night sky, creatures, menus, a synth and physics, where the original built each of those itself on top of three.js.
+- **Memory is not like for like.** The browser figure is the tab's own process (258 MB) plus the growth in the browser's GPU process (95 MB); the JavaScript heap inside it was 52 MB. The browser itself is not counted. The port's figure is the whole program, and its peak footprint including graphics memory was 1.27 GB.
+- **Frame rate is not like for like either.** The original was measured in an embedded browser pane at 1024 x 768, which may cap the rate; I did not measure it in Chrome or Safari. The port was measured at 1280 x 720.
+- **OpenGL is slow in the port.** Six fields of shader-driven crops cost about 20 ms of CPU a frame on ae3d's OpenGL path ([`ENGINE_GAPS.md`](port-ae3d/ENGINE_GAPS.md) #3 and #4). Vulkan is the default.
+
+## What is different in the port
+
+- **Written from the brief, not translated.** [`PROMPT.md`](PROMPT.md) was the design target, and the JavaScript was used only for its numbers: prices, sizes, timings, positions. Every section of the prompt is in the game.
+- **The engine's own feature for each job.** Rain and storms are `ae3d.weather`, the sky is `ae3d.skypalette`, the animals are `ae3d.creatures`, sound is `ae3d.synth`. The buildings are voxel models made with a small builder (`farm.vox`).
+- **Builder style.** Modules read like descriptions: `vox.model(e, "Barn") { box(...) }`, `shelter.shelter(e, sky) { roof(...) }`, after Aether's [closures and builder DSL](https://github.com/aether-lang-dev/aether/blob/main/docs/closures-and-builder-dsl.md).
+- **Aether only.** No C, no other language, no external library beyond the engine, and no asset files: every mesh, texture and sound is made in code.
+- **Two renderers.** Every step was checked by screenshot on both Vulkan and OpenGL; the pairs are in [`port-ae3d/shots/`](port-ae3d/shots/).
+- **Tests.** The rules (prices, the sack, skills, orders, saves) are tested alone; the harvest, fishing, crows, weather, coop, dog and machines are tested headless against the engine. Each suite was shown to fail by breaking the code it covers. Suites run 45% of the farm's lines; with the scripted demo runs, 97%.
+- **Not in the port:** it does not run in a browser. The barn's chimney smoke is left out (the barn has no chimney).
+- **Still to do:** a hands-on pass over the feel of the swing, the driving and the fishing, and timing the game's pacing by hand.
+
+What the port needed from the engine and the language and did not get is written up in [`ENGINE_GAPS.md`](port-ae3d/ENGINE_GAPS.md) (ten items, each worked around) and [`AETHER_GAPS.md`](port-ae3d/AETHER_GAPS.md) (two, both fixed in Aether v0.989.0). The phase-by-phase record is [`PROGRESS.md`](port-ae3d/PROGRESS.md).
+
+## Build and run the port
+
+You need Aether v0.989.0 or later on your `PATH`, and on macOS:
+
+```bash
+brew install glfw molten-vk vulkan-loader
+```
+
+Then:
+
+```bash
+git clone --recursive https://github.com/paul-hammant/amberwick-farm-game.git
+cd amberwick-farm-game/port-ae3d
+./build.sh
+AE3D_ROOT=ext/ae3d ./build/amberwick
+```
+
+ae3d is a submodule pinned at 50256be3. Built and run on macOS only so far.
+
+| | |
+|---|---|
+| `AE3D_API=opengl` | use OpenGL instead of Vulkan |
+| `./run_tests.sh` | build and run every suite |
+| `./shoot.sh name ENV=...` | a screenshot on both renderers |
+| `./coverage.sh all` | line coverage by suites and demo runs |
+| `AMBERWICK_ALL=1` | start with everything unlocked |
+| `AMBERWICK_HOUR=17.5` | start at an hour |
+| `AMBERWICK_WEATHER=rain` | or `storm`, `rainbow` |
+| `AMBERWICK_POS=x,y,z`, `AMBERWICK_LOOK=x,y,z` | start somewhere, looking somewhere |
+| `AMBERWICK_DEMO=n` | play scripted demo n |
+
+## Licence
+
+The original repo has no licence file, so the game's design and JavaScript remain Code Bear's. The vendored three.js is MIT (`vendor/LICENSE`); ae3d carries its own licence in the submodule.
+
+---
+
+# The original README
 
 A 3D farm game built entirely by **Qwen 4 (35B-A3B)**: a Qwen orchestrator and a team of Qwen agents, with no stronger model helping. This repo is the final game, after round 21.
 
