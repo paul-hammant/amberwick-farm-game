@@ -24,6 +24,7 @@ import farm.saves
 import farm.driving
 import farm.demos
 import farm.demos (DemoPlan)
+import farm.remote
 import farm.land
 import farm.debug
 import farm.yard
@@ -206,6 +207,13 @@ farm(f: *Farm, e: *Engine) -> *Boot {
 
             f.music = core.env_int("AMBERWICK_MUSIC", 1) != 0
             f.scripted = core.env_int("AE3D_FRAMES", 0) > 0
+            // steered from outside (farm.remote): no title in the way, and the
+            // save left alone
+            queue = os.getenv("AMBERWICK_COMMANDS")
+            if queue != null {
+                f.remote = remote.remote(queue) as ptr
+                f.scripted = true
+            }
             f.base = persist.baseline(engine.engine_scene(e)) as ptr
             if core.env_int("AMBERWICK_CONTINUE", 0) != 0 { saves.load_game(f, e) }
             // the title over the farm, on a run with a keyboard

@@ -18,6 +18,7 @@ import farm.news
 import farm.driving
 import farm.demos
 import farm.demos (DemoPlan)
+import farm.remote
 import farm.crops
 import farm.rules
 import farm.player
@@ -122,6 +123,7 @@ frame(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
     } else {
         want_swing = p.locked && input.held(keys, "swing") && !fishing.active(f.fishing as *Fishing)
         want_swing = demos.swing(f.plan as *DemoPlan, f.time, want_swing)
+        want_swing = remote.swing(f.remote, want_swing)
         scythe.set_golden(sy, rules.owns(l, "goldenscythe") || core.env_int("AMBERWICK_GOLDEN", 0) != 0)
         if want_swing && scythe.swing(sy, rules.swing_seconds(l, f.stacks, f.cutting_run)) { sound.swoosh(s) }
     }
@@ -147,6 +149,7 @@ frame(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
             }
             f.since_swing = 0.0
         }
+        remote.cut_counted(f.remote, n)
         sound.crunch(s, n)
         gamehud.swing_count(f.hud as *GameHud, n)
         if h.last_golden > 0 {
@@ -161,6 +164,7 @@ frame(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
     // gathering: the grain near the aim and the feet, into the sack
     gathering = input.held(keys, "gather") && !menu_open
     gathering = demos.gather(f.plan as *DemoPlan, f.time, gathering)
+    gathering = remote.gather(f.remote, gathering)
     if gathering {
         f.gather_acc = f.gather_acc + delta * rules.GATHER_RATE
         most = f.gather_acc as int
@@ -231,6 +235,7 @@ frame(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
         }
         if sign >= 0 { game.offer(f) { worth("$${rules.dollars(rules.field_price(sign))}") } }
         using = demos.using(f.plan as *DemoPlan, f.time, input.held(keys, "use") && !menu_open)
+        using = remote.using(f.remote, using)
         if usable.hold(u, a, using, delta) {
             used = uses.which(f.uses as *Uses, a)
             match used {

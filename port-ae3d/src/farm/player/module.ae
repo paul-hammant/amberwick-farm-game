@@ -40,6 +40,9 @@ struct Player {
     eye: Vec3
     look: Vec3
     sensitivity: float
+    steer: bool                // walked from outside this frame (farm.remote)
+    steer_ahead: float
+    steer_run: bool
 }
 
 player(e: *Engine, eye: Vec3, look_at: Vec3) -> *Player {
@@ -107,6 +110,11 @@ step(p: *Player, e: *Engine, delta: float) {
         side = input.axis(keys, "foot_strafe")
         run = input.held(keys, "foot_run")
         jump_now = input.held(keys, "foot_jump")
+    }
+    if p.steer {
+        ahead = p.steer_ahead
+        side = 0.0
+        run = p.steer_run
     }
     f = forward(p)
     wx = f.x * ahead + f.z * side

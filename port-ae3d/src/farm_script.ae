@@ -1,0 +1,186 @@
+// farm-script: a Rexx program run against the farm's command queue
+// (farm.remote), by RexxAE. The game runs beside it, hidden or in its
+// window, with AMBERWICK_COMMANDS=<dir>; script.sh starts both.
+//
+//     farm-script <dir> <program.rexx>
+//     farm-script <dir> -e '<Rexx source>'
+//
+// Commands go to the farmer as words; each sets RESULT to its outcome in a
+// word or two, DETAIL to a sentence, COUNT to a number, and RC to 0 when
+// done:
+//
+//     ADDRESS FARM
+//     "goto stall"
+//     "buy tractor"
+//     IF RESULT = "no funds" THEN SAY DETAIL
+//
+// Questions are functions and answer with objects: FARM(), LOOK(band),
+// NEAR(), MID(), FAR(), SHOP(), FIELD(id).
+
+import std.fs
+import std.os
+import std.string
+import rexxae
+
+const REXX_ERROR = -1
+const REXX_DONE = 0
+const REXX_SAY = 1
+const REXX_COMMAND = 2
+const REXX_RUNNABLE = 3
+const REXX_FUNCTION = 4
+
+const PATIENCE_MS = 240000
+
+// A line sent to the game and its five-line answer: rc, outcome, detail,
+// count, value. An rc of -1 is the queue's own failure.
+struct Answer {
+    rc: int
+    outcome: string
+    detail: string
+    count: string
+    value: string
+}
+
+put(dir: string, line: string) -> *Answer {
+    a = heap.new(Answer)
+    a.rc = 0 - 1
+    a.outcome = "no game"
+    a.detail = ""
+    a.count = "0"
+    a.value = "null"
+    part = "${dir}/request.part"
+    if fs.write_atomic(part, string.bytes("${line}\n")) != "" || fs.rename(part, "${dir}/request") != "" {
+        a.detail = "Could not write to ${dir}"
+        return a
+    }
+    answer_file = "${dir}/reply"
+    deadline = os.now_monotonic_ms() + PATIENCE_MS
+    while fs.exists(answer_file) == 0 {
+        if os.now_monotonic_ms() >= deadline {
+            _u = fs.unlink("${dir}/request")
+            a.detail = "The game did not answer: is it running with AMBERWICK_COMMANDS=${dir}?"
+            return a
+        }
+        sleep(20)
+    }
+    text, bad = fs.read(answer_file)
+    _u = fs.unlink(answer_file)
+    if bad != "" {
+        a.detail = bad
+        return a
+    }
+    lines = string.split(text, "\n")
+    if string.array_size(lines) >= 5 {
+        rc, _e = string.to_int(string.array_get(lines, 0))
+        a.rc = rc
+        a.outcome = string.copy(string.array_get(lines, 1))
+        a.detail = string.copy(string.array_get(lines, 2))
+        a.count = string.copy(string.array_get(lines, 3))
+        a.value = string.copy(string.array_get(lines, 4))
+    }
+    string.array_free(lines)
+    return a
+}
+
+// Text as a JSON string.
+quoted(text: string) -> string {
+    out = ""
+    i = 0
+    n = string.length(text)
+    while i < n {
+        c = string.substring(text, i, i + 1)
+        if c == "\"" || c == "\\" { out = "${out}\\" }
+        out = "${out}${c}"
+        i = i + 1
+    }
+    return "\"${out}\""
+}
+
+// A function's arguments (a JSON array of words or numbers) as plain words.
+plain(args: string) -> string {
+    out = ""
+    i = 0
+    n = string.length(args)
+    while i < n {
+        c = string.substring(args, i, i + 1)
+        if c == "," { out = "${out} " } else if c != "[" && c != "]" && c != "\"" { out = "${out}${c}" }
+        i = i + 1
+    }
+    return out
+}
+
+run(dir: string, source: string) -> int {
+    ctx = rexxae.rexxae_create(source)
+    if ctx == null {
+        println("farm-script: RexxAE could not read the program")
+        return 1
+    }
+    defer rexxae.rexxae_destroy(ctx)
+    names = ["FARM", "LOOK", "NEAR", "MID", "FAR", "SHOP", "FIELD", "GROUND"]
+    most = [0, 1, 0, 0, 0, 0, 1, 0]
+    for (i = 0; i < names.len; i++) {
+        if rexxae.rexxae_register_function(ctx, names[i], 0, most[i]) != 0 {
+            println("farm-script: line ${rexxae.rexxae_line(ctx)}: ${string.from_cstr(rexxae.rexxae_error(ctx))}")
+            return 1
+        }
+    }
+    _d = rexxae.rexxae_set_variable_json(ctx, "DETAIL", "\"\"")
+    _c = rexxae.rexxae_set_variable_json(ctx, "COUNT", "0")
+    for (;;) {
+        status = rexxae.rexxae_step(ctx, 256)
+        if status == REXX_DONE { return rexxae.rexxae_exit_code(ctx) }
+        if status == REXX_RUNNABLE { continue }
+        if status == REXX_SAY {
+            println(string.from_cstr(rexxae.rexxae_text(ctx)))
+            continue
+        }
+        if status == REXX_COMMAND {
+            a = put(dir, "C ${string.from_cstr(rexxae.rexxae_text(ctx))}")
+            if a.rc < 0 {
+                println("farm-script: ${a.detail}")
+                return 3
+            }
+            if rexxae.rexxae_reply(ctx, a.rc, a.outcome, a.detail) != 0 { return 1 }
+            _d2 = rexxae.rexxae_set_variable_json(ctx, "DETAIL", quoted(a.detail))
+            _c2 = rexxae.rexxae_set_variable_json(ctx, "COUNT", a.count)
+            continue
+        }
+        if status == REXX_FUNCTION {
+            name = string.to_lower(string.from_cstr(rexxae.rexxae_function(ctx)))
+            args = plain(string.from_cstr(rexxae.rexxae_arguments_json(ctx)))
+            a = put(dir, "F ${name} ${args}")
+            if a.rc < 0 {
+                println("farm-script: ${a.detail}")
+                return 3
+            }
+            if rexxae.rexxae_reply_value(ctx, a.value, "") != 0 { return 1 }
+            continue
+        }
+        if status == REXX_ERROR {
+            println("farm-script: line ${rexxae.rexxae_line(ctx)}: ${string.from_cstr(rexxae.rexxae_error(ctx))}")
+        } else {
+            println("farm-script: stopped at status ${status}")
+        }
+        return 1
+    }
+    return 1
+}
+
+main() {
+    dir = os.args_get(1)
+    what = os.args_get(2)
+    source = os.args_get(3)
+    if dir == "" || what == "" || (what == "-e" && source == "") {
+        println("Usage: farm-script <command-directory> <program.rexx> | -e '<Rexx source>'")
+        os.exit(2)
+    }
+    if what != "-e" {
+        text, bad = fs.read(what)
+        if bad != "" {
+            println("farm-script: ${bad}")
+            os.exit(2)
+        }
+        source = text
+    }
+    os.exit(run(dir, source))
+}

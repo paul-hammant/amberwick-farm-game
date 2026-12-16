@@ -599,6 +599,37 @@ on its own. Demo 1 stands in the home wheat (it swung at the empty yard,
 so nothing ever cut a field) and demo 13 faces the bell (it faced away and
 never rang).
 
+## Steered by Rexx (2026-12-16)
+
+- `farm.remote`: with AMBERWICK_COMMANDS=<dir> the game takes a request a
+  frame from `<dir>/request` and answers in `<dir>/reply`. Commands (goto,
+  face, turn, walk, swing, gather, use, sell, buy, wait, say, view, hour,
+  weather, money, quit) and questions (farm, look near|mid|far, shop, field,
+  ground). The frame asks it as it asks farm.demos (`remote.swing`,
+  `.gather`, `.using`), and the player is walked through `steer` fields.
+- The way there is ae3d.nav's: the ground is felt once for what is solid
+  (twelve rays a cell, at the knee and the chest, against the static
+  colliders), and `flow_path` finds the walk through gates and doors. The
+  jetty is walked along its planks, off the grid.
+- `src/farm_script.ae` (build-script.sh, to build/farm-script): RexxAE, the
+  submodule ext/rexxae, run against that queue. ADDRESS commands set RESULT
+  (the outcome's name: "no funds", "not at the stall"), DETAIL and COUNT;
+  FARM(), NEAR(), MID(), FAR(), LOOK(), SHOP(), FIELD() answer with objects.
+  The game does not link RexxAE.
+- script.sh: a hidden game and a program; --show in a window; --live a
+  window left running to steer a line at a time.
+- Tests: tests/test_remote.ae (16: the bands, the sides, the shop's
+  refusals' names, the places) and tests/rexx (run_script_tests.sh: shop,
+  harvest, look, each a program against a hidden game, failing by its EXIT
+  code). Six faults put in were all caught (near at 25 m, left and right
+  swapped, no "locked", no "owned", buying anywhere, the gathering not
+  counted).
+- Shots: shots/rexx-steered-vk and -gl (scripts/shot.rexx: walked into the
+  home wheat, cut, gathered, seen from behind); the two renderers agree.
+- Doesn't: drive a machine, fish, tend the animals or work the menus. The
+  window steered live was not looked at (no screenshot of a window from
+  here); the hidden runs were.
+
 ## Next
 
 Every section of PROMPT.md is in. Left: a hands-on pass over the feel (the

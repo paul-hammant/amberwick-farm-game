@@ -37,11 +37,21 @@ How to read those numbers:
 - **Written from the brief, not translated.** [`PROMPT.md`](PROMPT.md) was the design target, and the JavaScript was used only for its numbers: prices, sizes, timings, positions. Every section of the prompt is in the game.
 - **The engine's own feature for each job.** Rain and storms are `ae3d.weather`, the sky is `ae3d.skypalette`, the animals are `ae3d.creatures`, sound is `ae3d.synth`. The buildings are voxel models made with a small builder (`farm.vox`).
 - **Builder style.** Modules read like descriptions: `vox.model(e, "Barn") { box(...) }`, `shelter.shelter(e, sky) { roof(...) }`, after Aether's [closures and builder DSL](https://github.com/aether-lang-dev/aether/blob/main/docs/closures-and-builder-dsl.md).
-- **Aether only.** No C, no other language, no external library beyond the engine, and no asset files: every mesh, texture and sound is made in code.
+- **Aether only.** No C, no other language, no external library beyond the engine (and RexxAE, itself Aether, for the optional scripting), and no asset files: every mesh, texture and sound is made in code.
 - **Two renderers.** Every step was checked by screenshot on both Vulkan and OpenGL; the pairs are in [`port-ae3d/shots/`](port-ae3d/shots/).
 - **Tests.** The rules (prices, the sack, skills, orders, saves) are tested alone; the harvest, fishing, crows, weather, coop, dog and machines are tested headless against the engine. Each suite was shown to fail by breaking the code it covers. Suites run 45% of the farm's lines; with the scripted demo runs, 97%.
 - **Not in the port:** it does not run in a browser. The barn's chimney smoke is left out (the barn has no chimney).
 - **Still to do:** a hands-on pass over the feel of the swing, the driving and the fishing, and timing the game's pacing by hand.
+
+### Where to read first
+
+The port leans on Aether's trailing-block builders, so several modules read as a description of the thing they make. The clearest:
+
+- [`farm/demos`](port-ae3d/src/farm/demos/module.ae): the fifteen scripted demos as one table. `demo(7, "climbs into the tractor and drives it through the hens") { ... }` is both the demo and its documentation.
+- [`farm/boot`](port-ae3d/src/farm/boot/module.ae): the farm built a stage a frame behind the loading screen, as a list of `stage("...") { }` blocks, and the day's sky as `key(16.0) { sun(...) fog(...) look(...) }` blocks.
+- [`farm/uses`](port-ae3d/src/farm/uses/module.ae): the trailer, stall, bed, jetty and bell, each an `action(...) { action_reach(5.5) action_hold(0.6) }`.
+- [`farm/yard`](port-ae3d/src/farm/yard/module.ae): the farmhouse, barn and shed as `vox.model(e, "Barn") { box(...) }`, and the roofs that keep the rain out as `shelter(e, sky) { roof(...) flat(...) }`.
+- [`farm/game`](port-ae3d/src/farm/game/module.ae): what the HUD offers this frame, said where it is decided: `game.offer(f) { keycap("E") action("Pick the pumpkin") worth("+$9") }`.
 
 What the port needed from the engine and the language and did not get is written up in [`ENGINE_GAPS.md`](port-ae3d/ENGINE_GAPS.md) (ten items, each worked around) and [`AETHER_GAPS.md`](port-ae3d/AETHER_GAPS.md) (two, both fixed in Aether v0.989.0). The phase-by-phase record is [`PROGRESS.md`](port-ae3d/PROGRESS.md).
 
@@ -62,12 +72,13 @@ cd amberwick-farm-game/port-ae3d
 AE3D_ROOT=ext/ae3d ./build/amberwick
 ```
 
-ae3d is a submodule pinned at 50256be3. Built and run on macOS only so far.
+ae3d is a submodule pinned at 50256be3; RexxAE is a second submodule, needed only for `farm-script`. Built and run on macOS only so far.
 
 | | |
 |---|---|
 | `AE3D_API=opengl` | use OpenGL instead of Vulkan |
 | `./run_tests.sh` | build and run every suite |
+| `./run_script_tests.sh` | the Rexx programs in `tests/rexx`, each against a hidden game |
 | `./shoot.sh name ENV=...` | a screenshot on both renderers |
 | `./coverage.sh all` | line coverage by suites and demo runs |
 | `AMBERWICK_ALL=1` | start with everything unlocked |
@@ -75,6 +86,67 @@ ae3d is a submodule pinned at 50256be3. Built and run on macOS only so far.
 | `AMBERWICK_WEATHER=rain` | or `storm`, `rainbow` |
 | `AMBERWICK_POS=x,y,z`, `AMBERWICK_LOOK=x,y,z` | start somewhere, looking somewhere |
 | `AMBERWICK_DEMO=n` | play scripted demo n |
+
+## Steer it with Rexx
+
+The farm can be driven from outside, a command at a time, by a Rexx program. The game polls a command directory (`AMBERWICK_COMMANDS`) and knows nothing of Rexx; a separate runner, `farm-script`, embeds [RexxAE](https://github.com/aether-lang-dev/RexxAE) (a Rexx engine written in Aether, the submodule `ext/rexxae`) and speaks to that queue. The farmer walks, swings, gathers, sells and buys as he does under the keyboard, so what is asked is seen done.
+
+```bash
+./build-script.sh
+./script.sh --show scripts/first-sale.rexx
+```
+
+```rexx
+ADDRESS FARM
+"goto home run"
+"swing 3"
+"gather 5"
+"goto trailer run"
+"sell"
+LET f = FARM()
+IF f.money >= 2800 THEN DO
+  "goto stall run"
+  "buy tractor"
+  IF RESULT = "no funds" THEN SAY DETAIL
+END
+```
+
+Every command sets `RESULT` to its outcome in a word or two, `DETAIL` to a sentence, `COUNT` to a number, and `RC` to 0 when it was done.
+
+| Command | Outcomes |
+|---|---|
+| `goto <place> [run]`, `goto <x> <z>` | `arrived`, `blocked`, `unknown place`. He finds his way round fences and through gates and doors (`ae3d.nav`). |
+| `face <place>`, `turn <degrees>`, `walk <metres>` | `facing`, `arrived`, `blocked` |
+| `swing [n]` | `cut` (COUNT plants), `cut nothing` |
+| `gather [seconds]` | `gathered` (COUNT grain), `sack full`, `nothing to gather` |
+| `sell` | `sold` (COUNT dollars), `not at the trailer`, `sack empty` |
+| `buy <item>` | `bought`, `no funds`, `locked`, `owned`, `not at the stall`, `not at the sign`, `unknown item` |
+| `use` | E held on what he faces: `used`, `nothing in reach` |
+| `wait <seconds>`, `say <words>`, `view third`, `view first`, `quit` | |
+| `hour <h>`, `weather <kind>`, `money <dollars>` | the debug start's levers |
+
+Places: `trailer`, `stall`, `bed`, `jetty`, `bell`, `barn`, `house`, `shed`, `yard`, `tractor`, `combine`, `dog`, a field by its id (`home`, `barley`, `sunflower`, `corn`, `pumpkin`, `lavender`) and a field's sign (`barley-sign`).
+
+Questions are functions and answer with objects:
+
+| Function | Answers |
+|---|---|
+| `FARM()` | money, sack, capacity, sackValue, full, day, hour, clock, weather, x, z, on, field, level, cut, earned, offer, owns, fields |
+| `NEAR()`, `MID()`, `FAR()`, `LOOK(band)` | what stands within 15 m, from 15 to 60 m, and beyond, nearest first: each with name, kind, metres, side (`ahead`, `left`, `right`, `behind`), degrees, x, z and a note (`for sale $1,200`, `72% standing`) |
+| `SHOP()` | each row's id, name, price, and whether it can be bought |
+| `FIELD(id)` | owned, price, the share standing, its corners |
+
+To steer a running window by hand, one line at a time:
+
+```bash
+./script.sh --live
+```
+
+```bash
+./build/farm-script build/commands -e 'ADDRESS FARM; "goto stall"; SAY RESULT'
+```
+
+Not steered yet: driving the machines, fishing, the animals and the menus. `use` will climb into a machine, but nothing drives it.
 
 ## Licence
 

@@ -30,6 +30,7 @@ import farm.livestock
 import farm.news
 import farm.driving
 import farm.demos
+import farm.remote
 import farm.rules
 import farm.player
 import farm.loading
@@ -102,6 +103,7 @@ update(state: ptr, go: *GameObject, delta: float) {
     menu_open = menus(f, e, delta)
     world.frame(f, e, delta)
 
+    remote.frame(f.remote, f, e, delta)
     game.prompt_clear(f)
     driving.machines_frame(f, delta)
     if f.driving != null {

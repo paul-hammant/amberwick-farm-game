@@ -1,0 +1,1002 @@
+// farm.remote: the farm steered from outside, a command at a time. With
+// AMBERWICK_COMMANDS=<dir> the game looks in that directory for a file
+// named `request`, does what it says and answers in `reply`. The farmer
+// walks, swings, gathers, sells and buys as he does under the keyboard, so
+// what is asked is seen done. The game knows nothing of who asks: the
+// `farm-script` runner (src/farm_script.ae) speaks Rexx to this queue.
+//
+// A request is one line: `C <command>` or `F <question>`.
+//
+//     C goto stall            walk there (blocked: something is in the way)
+//     C buy tractor           no funds / owned / locked / not at the stall
+//     F look near             what stands within 15 m, as JSON
+//
+// A reply is five lines: the return code (0 done), the outcome in a word or
+// two ("arrived", "no funds"), the detail in a sentence, a count (plants
+// cut, grain gathered, dollars paid), and a JSON value (questions only).
+//
+// What the frame asks, as farm.demos is asked:
+//
+//     want_swing = remote.swing(f.remote, want_swing)
+
+import std.fs
+import std.string
+import std.list
+import ae3d.core
+import ae3d.core (Vec3)
+import ae3d.engine
+import ae3d.engine (Engine)
+import ae3d.usable
+import ae3d.usable (Usables)
+import ae3d.nav
+import ae3d.physics
+import farm.game
+import farm.game (Farm)
+import farm.rules
+import farm.player
+import farm.news
+import farm.uses
+import farm.crops
+import farm.fieldsigns
+import farm.machines
+import farm.life
+import farm.daytime
+import farm.fishing
+import farm.finale
+import farm.gamehud
+import farm.land
+
+exports (Remote, remote, frame, walkable, swing, gather, using, cut_counted, perform, ask, band_of, side_of, bearing_of, outcome_of,
+    place_at, NEAR_M, MID_M, IDLE, WALK, SWING, GATHER, USE, WAIT)
+
+extern sqrt(x: float) -> float
+
+// The bands of `look`: near within this, mid within that, far beyond.
+const NEAR_M = 15.0
+const MID_M = 60.0
+
+// What a command in hand is doing.
+const IDLE = 0
+const WALK = 1
+const SWING = 2
+const GATHER = 3
+const USE = 4
+const WAIT = 5
+const TURN = 6
+
+const TURN_RATE = 3.2          // radians a second he turns to face his way
+const BLOCKED_AFTER = 1.6      // seconds at a standstill before a walk gives up
+
+struct Remote {
+    dir: string
+    poll: float                // seconds to the next look for a request
+    doing: int
+    clock: float               // seconds the command in hand has run
+    target: Vec3
+    stop_within: float
+    run: bool
+    still: float               // seconds without getting anywhere
+    nearest: float             // the least distance left so far
+    ground: ptr                // *FlowField: where he can walk, found once (ae3d.nav)
+    path: ptr                  // *Path round what stands in the way, or null: straight there
+    corner: int                // the corner of the path he is walking to
+    goal: Vec3                 // the place asked for (target is the corner in hand)
+    onward: bool               // then straight on to `beyond` (the jetty: along its planks)
+    beyond: Vec3
+    ashore: bool               // first straight back to the jetty's foot, then on to `final`
+    final: Vec3
+    swings_left: int
+    swing_done: bool           // this frame a swing's cut was counted
+    count: int
+    held_before: int
+    last_take: float           // seconds since the sack last grew
+    seconds: float
+    used: string               // what E was held on
+    want_swing: bool
+    want_gather: bool
+    want_use: bool
+    quit: bool
+}
+
+// The queue in `dir` ("" for none: nothing is ever asked).
+remote(dir: string) -> *Remote {
+    r = heap.new(Remote)
+    r.dir = string.copy(dir)
+    r.doing = IDLE
+    r.used = ""
+    if dir != "" {
+        _m = fs.mkdir_p(dir)
+    }
+    return r
+}
+
+// ── What the frame asks ────────────────────────────────────────────────
+
+swing(rp: ptr, player: bool) -> bool {
+    if rp == null { return player }
+    return player || (rp as *Remote).want_swing
+}
+
+gather(rp: ptr, player: bool) -> bool {
+    if rp == null { return player }
+    return player || (rp as *Remote).want_gather
+}
+
+using(rp: ptr, player: bool) -> bool {
+    if rp == null { return player }
+    return player || (rp as *Remote).want_use
+}
+
+// A swing landed and cut `n` plants.
+cut_counted(rp: ptr, n: int) {
+    if rp == null { return }
+    r = rp as *Remote
+    if r.doing != SWING { return }
+    r.count = r.count + n
+    r.swing_done = true
+}
+
+// ── Words and numbers ──────────────────────────────────────────────────
+
+// A number to one decimal place, as JSON takes it.
+num(v: float) -> string {
+    neg = v < 0.0
+    a = v
+    if neg { a = 0.0 - v }
+    tenths = (a * 10.0 + 0.5) as int
+    sign = ""
+    if neg && tenths > 0 { sign = "-" }
+    return "${sign}${tenths / 10}.${tenths % 10}"
+}
+
+flag(b: bool) -> string {
+    if b { return "true" }
+    return "false"
+}
+
+// The band a distance falls in.
+band_of(metres: float) -> string {
+    if metres < NEAR_M { return "near" }
+    if metres < MID_M { return "mid" }
+    return "far"
+}
+
+// Degrees from straight ahead to the thing: 0 ahead, minus to the left,
+// plus to the right, 180 behind.
+bearing_of(yaw: float, from: Vec3, to: Vec3) -> float {
+    want = core.atan2_of(0.0 - (to.x - from.x), 0.0 - (to.z - from.z))
+    d = yaw - want
+    while d > 3.14159265 { d = d - 6.2831853 }
+    while d < 0.0 - 3.14159265 { d = d + 6.2831853 }
+    return d * 57.29578
+}
+
+side_of(degrees: float) -> string {
+    a = degrees
+    if a < 0.0 { a = 0.0 - a }
+    if a <= 30.0 { return "ahead" }
+    if a >= 150.0 { return "behind" }
+    if degrees < 0.0 { return "left" }
+    return "right"
+}
+
+// rules.why_not's words as an outcome: "" bought, else why not.
+outcome_of(why: string) -> string {
+    if why == "" { return "bought" }
+    if why == "Owned" { return "owned" }
+    if string.starts_with(why, "Needs") == 1 { return "locked" }
+    return "no funds"
+}
+
+flat(a: Vec3, b: Vec3) -> float {
+    dx = a.x - b.x
+    dz = a.z - b.z
+    return sqrt(dx * dx + dz * dz)
+}
+
+// The word `i` of a command, "" past its end.
+word(words: ptr, i: int) -> string {
+    if i >= string.array_size(words) { return "" }
+    return string.array_get(words, i)
+}
+
+// ── Places ─────────────────────────────────────────────────────────────
+
+// A field's row by its id ("barley"), or -1.
+field_row(id: string) -> int {
+    i = 0
+    while i < rules.field_count() {
+        if rules.field_id(i) == id { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+// The point of field `i` a step inside its edge nearest the yard.
+field_edge(i: int) -> Vec3 {
+    x0 = rules.field_rect(i, 0)
+    z0 = rules.field_rect(i, 1)
+    x1 = rules.field_rect(i, 2)
+    z1 = rules.field_rect(i, 3)
+    x = core.clampf(0.0, x0 + 4.0, x1 - 4.0)
+    z = core.clampf(0.0, z0 + 4.0, z1 - 4.0)
+    return core.vec3(x, 0.0, z)
+}
+
+sign_of(f: *Farm, i: int) -> Vec3 {
+    x, z, nx, nz = fieldsigns.spot(i)
+    return core.vec3(x + nx * 1.6, 0.0, z + nz * 1.6)
+}
+
+// Where a named place is, and whether there is such a place: the fixed
+// ones, a field by its id, a field's sign ("barley-sign"), the machines
+// and the dog.
+place_at(f: *Farm, name: string) -> (Vec3, bool) {
+    match name {
+        "trailer" -> { return uses.trailer_at(), true }
+        "stall" -> { return uses.stall_at(), true }
+        "shop" -> { return uses.stall_at(), true }
+        "bed" -> { return uses.bed_at(), true }
+        "jetty" -> { return fishing.spot(), true }
+        "bell" -> { return finale.bell_at(), true }
+        "barn" -> { return core.vec3(14.0, 0.0, 0.0 - 3.0), true }
+        "house" -> { return core.vec3(0.0 - 18.0, 0.0, 0.0 - 6.0), true }
+        "shed" -> { return core.vec3(0.0 - 22.0, 0.0, 6.0), true }
+        "yard" -> { return core.vec3(0.0, 0.0, 0.0), true }
+        _ -> {}
+    }
+    if name == "tractor" && f.tractor != null { return machines.position(f.tractor as *Machine), true }
+    if name == "combine" && f.combine != null { return machines.position(f.combine as *Machine), true }
+    if name == "dog" && f.life != null { return life.dog_at(f.life as *Life), true }
+    n = string.length(name)
+    if n > 5 && string.substring(name, n - 5, n) == "-sign" {
+        i = field_row(string.substring(name, 0, n - 5))
+        if i >= 0 { return sign_of(f, i), true }
+    }
+    i = field_row(name)
+    if i >= 0 { return field_edge(i), true }
+    return core.vec3(0.0, 0.0, 0.0), false
+}
+
+// A place by name, or by "x z".
+target_of(f: *Farm, words: ptr, at: int) -> (Vec3, bool) {
+    a = string.to_lower(word(words, at))
+    x, ex = string.to_float(a)
+    z, ez = string.to_float(word(words, at + 1))
+    if ex == "" && ez == "" { return core.vec3(x, 0.0, z), true }
+    p, known = place_at(f, a)
+    return p, known
+}
+
+// ── The answer ─────────────────────────────────────────────────────────
+
+answer(r: *Remote, rc: int, outcome: string, detail: string, count: int, value: string) {
+    r.doing = IDLE
+    r.want_swing = false
+    r.want_gather = false
+    r.want_use = false
+    if r.dir == "" { return }
+    text = "${rc}\n${outcome}\n${detail}\n${count}\n${value}\n"
+    part = "${r.dir}/reply.part"
+    if fs.write_atomic(part, string.bytes(text)) == "" { _r = fs.rename(part, "${r.dir}/reply") }
+}
+
+done(r: *Remote, outcome: string, detail: string, count: int) { answer(r, 0, outcome, detail, count, "null") }
+refused(r: *Remote, outcome: string, detail: string) { answer(r, 1, outcome, detail, 0, "null") }
+
+// ── What is seen ───────────────────────────────────────────────────────
+
+// One thing seen, as JSON, if it is in `band` ("" for any); "" otherwise.
+seen(band: string, yaw: float, from: Vec3, name: string, kind: string, at: Vec3, metres: float, note: string) -> string {
+    b = band_of(metres)
+    if band != "" && band != b { return "" }
+    deg = bearing_of(yaw, from, at)
+    return "{\"name\":\"${name}\",\"kind\":\"${kind}\",\"band\":\"${b}\",\"metres\":${num(metres)},\"side\":\"${side_of(deg)}\",\"degrees\":${num(deg)},\"x\":${num(at.x)},\"z\":${num(at.z)},\"note\":\"${note}\"}"
+}
+
+// How far outside field `fl` a point is (0 inside it).
+to_field(fl: *Field, at: Vec3) -> float {
+    dx = 0.0
+    dz = 0.0
+    if at.x < fl.x0 { dx = fl.x0 - at.x }
+    if at.x > fl.x1 { dx = at.x - fl.x1 }
+    if at.z < fl.z0 { dz = fl.z0 - at.z }
+    if at.z > fl.z1 { dz = at.z - fl.z1 }
+    return sqrt(dx * dx + dz * dz)
+}
+
+field_note(f: *Farm, fl: *Field) -> string {
+    l = f.ledger as *Ledger
+    if !rules.field_owned(l, fl.index) { return "for sale $${rules.dollars(rules.field_price(fl.index))}" }
+    return "${(crops.standing_share(fl) * 100.0 + 0.5) as int}% standing"
+}
+
+// What stands round the farmer in `band` ("" for all), nearest first, as
+// a JSON array.
+look(f: *Farm, e: *Engine, band: string) -> string {
+    from = game.farmer_at(f, e)
+    yaw = 0.0
+    if f.player != null { yaw = (f.player as *Player).yaw }
+    l = f.ledger as *Ledger
+    items = string.split("trailer|stall|bed|jetty|bell|barn|house|shed|tractor|combine|dog", "|")
+    kinds = string.split("place|place|place|place|place|building|building|building|machine|machine|animal", "|")
+    found = ""
+    dists = ""
+    k = 0
+    while k < string.array_size(items) {
+        name = string.array_get(items, k)
+        at, known = place_at(f, name)
+        if known {
+            note = ""
+            if name == "trailer" { note = "sell the sack here" }
+            if name == "stall" { note = "buy here" }
+            if name == "bell" && !rules.owns(l, "bell") { note = "not bought" }
+            if name == "jetty" && !rules.owns(l, "rod") { note = "no rod" }
+            one = seen(band, yaw, from, name, string.array_get(kinds, k), at, flat(from, at), note)
+            if one != "" {
+                found = "${found}${one}\n"
+                dists = "${dists}${num(flat(from, at))}\n"
+            }
+        }
+        k = k + 1
+    }
+    string.array_free(items)
+    string.array_free(kinds)
+    if f.fields != null {
+        j = 0
+        while j < list.size(f.fields) {
+            fl = list.get_raw(f.fields, j) as *Field
+            id = rules.field_id(fl.index)
+            metres = to_field(fl, from)
+            one = seen(band, yaw, from, id, "field", field_edge(fl.index), metres, field_note(f, fl))
+            if one != "" {
+                found = "${found}${one}\n"
+                dists = "${dists}${num(metres)}\n"
+            }
+            if !rules.field_owned(l, fl.index) {
+                sp = sign_of(f, fl.index)
+                sg = seen(band, yaw, from, "${id}-sign", "sign", sp, flat(from, sp), "buy the field here")
+                if sg != "" {
+                    found = "${found}${sg}\n"
+                    dists = "${dists}${num(flat(from, sp))}\n"
+                }
+            }
+            j = j + 1
+        }
+    }
+    if f.life != null && life.crows_down(f.life as *Life) {
+        cp = life.crows_at(f.life as *Life)
+        cr = seen(band, yaw, from, "crows", "animal", cp, flat(from, cp), "eating a field")
+        if cr != "" {
+            found = "${found}${cr}\n"
+            dists = "${dists}${num(flat(from, cp))}\n"
+        }
+    }
+    return nearest_first(found, dists)
+}
+
+// The lines of `found` in order of the numbers in `dists`, as a JSON array.
+nearest_first(found: string, dists: string) -> string {
+    rows = string.split(found, "\n")
+    far = string.split(dists, "\n")
+    n = string.array_size(rows)
+    out = ""
+    taken = ""
+    placed = 0
+    while placed < n {
+        best = 0 - 1
+        best_d = 0.0
+        k = 0
+        while k < n {
+            row = string.array_get(rows, k)
+            if row != "" && string.contains(taken, "|${k}|") == 0 {
+                d, _err = string.to_float(string.array_get(far, k))
+                if best < 0 || d < best_d {
+                    best = k
+                    best_d = d
+                }
+            }
+            k = k + 1
+        }
+        if best < 0 { placed = n } else {
+            if out != "" { out = "${out}," }
+            out = "${out}${string.array_get(rows, best)}"
+            taken = "${taken}|${best}|"
+            placed = placed + 1
+        }
+    }
+    string.array_free(rows)
+    string.array_free(far)
+    return "[${out}]"
+}
+
+// The farm as it stands, as JSON.
+farm_json(f: *Farm, e: *Engine) -> string {
+    l = f.ledger as *Ledger
+    at = game.farmer_at(f, e)
+    on = "foot"
+    if f.driving != null { on = "machine" }
+    owns = ""
+    i = 0
+    while i < rules.shop_count() {
+        if rules.owns(l, rules.shop_id(i)) && rules.shop_kind(i) != "field" {
+            if owns != "" { owns = "${owns}," }
+            owns = "${owns}\"${rules.shop_id(i)}\""
+        }
+        i = i + 1
+    }
+    fields = ""
+    i = 0
+    while i < rules.field_count() {
+        if rules.field_owned(l, i) {
+            if fields != "" { fields = "${fields}," }
+            fields = "${fields}\"${rules.field_id(i)}\""
+        }
+        i = i + 1
+    }
+    stood = ""
+    if f.field_at >= 0 && f.fields != null { stood = rules.field_id((list.get_raw(f.fields, f.field_at) as *Field).index) }
+    weather = "clear"
+    clock = ""
+    if f.day != null {
+        d = f.day as *Daytime
+        clock = daytime.clock_text(d)
+        if d.rain > 0.02 { weather = "rain" }
+        if d.rain > 0.6 && d.storm { weather = "storm" }
+    }
+    offer = ""
+    if f.prompt != null { offer = (f.prompt as *Prompt).label }
+    return "{\"money\":${(l.money + 0.5) as int},\"sack\":${rules.held(l)},\"capacity\":${l.cap},\"sackValue\":${(rules.sack_value(l) + 0.5) as int},\"full\":${flag(rules.full(l))},\"day\":${l.day},\"hour\":${num(f.hour)},\"clock\":\"${clock}\",\"weather\":\"${weather}\",\"x\":${num(at.x)},\"z\":${num(at.z)},\"on\":\"${on}\",\"field\":\"${stood}\",\"level\":${l.level},\"cut\":${l.cut},\"earned\":${(l.earned + 0.5) as int},\"offer\":\"${offer}\",\"owns\":[${owns}],\"fields\":[${fields}]}"
+}
+
+// The shop's rows, as JSON: what each costs and whether it can be bought.
+shop(f: *Farm) -> string {
+    l = f.ledger as *Ledger
+    out = ""
+    i = 0
+    while i < rules.shop_count() {
+        why = rules.why_not(l, i)
+        can = "yes"
+        if why != "" { can = outcome_of(why) }
+        if out != "" { out = "${out}," }
+        out = "${out}{\"id\":\"${rules.shop_id(i)}\",\"name\":\"${rules.shop_name(i)}\",\"price\":${rules.shop_price(i) as int},\"kind\":\"${rules.shop_kind(i)}\",\"buy\":\"${can}\",\"why\":\"${why}\"}"
+        i = i + 1
+    }
+    return "[${out}]"
+}
+
+// One field by its id, as JSON, or null.
+field_json(f: *Farm, id: string) -> string {
+    if f.fields == null { return "null" }
+    l = f.ledger as *Ledger
+    j = 0
+    while j < list.size(f.fields) {
+        fl = list.get_raw(f.fields, j) as *Field
+        if rules.field_id(fl.index) == id {
+            return "{\"id\":\"${id}\",\"name\":\"${fl.name}\",\"owned\":${flag(rules.field_owned(l, fl.index))},\"price\":${rules.field_price(fl.index) as int},\"standing\":${(crops.standing_share(fl) * 100.0 + 0.5) as int},\"plants\":${fl.count},\"x0\":${num(fl.x0)},\"z0\":${num(fl.z0)},\"x1\":${num(fl.x1)},\"z1\":${num(fl.z1)}}"
+        }
+        j = j + 1
+    }
+    return "null"
+}
+
+// The walkable ground round the farmer, eleven cells by eleven, north at
+// the top: '#' solid, '.' open, '@' where he stands. For finding out why a
+// walk was blocked.
+ground_json(f: *Farm, e: *Engine) -> string {
+    if f.remote == null { return "null" }
+    fl = walkable(f.remote as *Remote, e)
+    here = game.farmer_at(f, e)
+    out = ""
+    dz = 0 - 5
+    while dz <= 5 {
+        row = ""
+        dx = 0 - 5
+        while dx <= 5 {
+            c = "."
+            if nav.flow_blocked(fl, here.x + (dx as float), here.z + (dz as float)) { c = "#" }
+            if dx == 0 && dz == 0 { c = "@" }
+            row = "${row}${c}"
+            dx = dx + 1
+        }
+        if out != "" { out = "${out}," }
+        out = "${out}\"${row}\""
+        dz = dz + 1
+    }
+    return "[${out}]"
+}
+
+// A question answered: "farm", "look [near|mid|far]", "shop", "field <id>".
+ask(f: *Farm, e: *Engine, question: string) -> string {
+    words = string.split(string.to_lower(string.trim(question)), " ")
+    what = word(words, 0)
+    arg = word(words, 1)
+    out = "null"
+    match what {
+        "farm" -> { out = farm_json(f, e) }
+        "look" -> { out = look(f, e, arg) }
+        "near" -> { out = look(f, e, "near") }
+        "mid" -> { out = look(f, e, "mid") }
+        "far" -> { out = look(f, e, "far") }
+        "shop" -> { out = shop(f) }
+        "field" -> { out = field_json(f, arg) }
+        "ground" -> { out = ground_json(f, e) }
+        _ -> {}
+    }
+    string.array_free(words)
+    return out
+}
+
+// ── Commands ───────────────────────────────────────────────────────────
+
+begin(r: *Remote, doing: int) {
+    r.doing = doing
+    r.clock = 0.0
+    r.still = 0.0
+    r.nearest = 99999.0
+    r.count = 0
+}
+
+// A command taken in hand: done at once and answered, or begun (frame
+// answers when it ends).
+perform(r: *Remote, f: *Farm, e: *Engine, command: string) {
+    l = f.ledger as *Ledger
+    words = string.split(string.trim(command), " ")
+    verb = string.to_lower(word(words, 0))
+    a = string.to_lower(word(words, 1))
+    here = game.farmer_at(f, e)
+    on_foot = f.player != null && f.driving == null
+    match verb {
+        "goto" -> {
+            at, known = target_of(f, words, 1)
+            if !known {
+                refused(r, "unknown place", "No place is called ${a}")
+            } else if !on_foot {
+                refused(r, "not on foot", "Climb down first")
+            } else {
+                begin(r, WALK)
+                r.target = at
+                r.goal = at
+                r.stop_within = 3.4
+                r.onward = false
+                r.ashore = false
+                foot = core.vec3(land.JETTY_AX + 1.6, 0.0, land.JETTY_AZ - 2.0)
+                out_on_it = flat(here, fishing.spot()) < 21.0
+                if a == "jetty" && out_on_it {
+                    // along the planks to the end
+                    drop_path(r)
+                    r.stop_within = 1.0
+                } else if out_on_it {
+                    // off the planks first, then the path
+                    drop_path(r)
+                    r.ashore = true
+                    r.final = at
+                    r.target = foot
+                    r.goal = foot
+                    r.stop_within = 1.2
+                } else if a == "jetty" {
+                    // to the jetty's foot by the path, then out along its planks
+                    r.onward = true
+                    r.beyond = at
+                    r.goal = foot
+                    r.stop_within = 1.2
+                    route(r, e, here, foot)
+                } else {
+                    route(r, e, here, at)
+                }
+                r.run = string.contains(string.to_lower(command), " run") == 1
+            }
+        }
+        "face" -> {
+            at, known = target_of(f, words, 1)
+            if !known { refused(r, "unknown place", "No place is called ${a}") } else if !on_foot { refused(r, "not on foot", "Climb down first") } else {
+                begin(r, TURN)
+                r.target = at
+            }
+        }
+        "turn" -> {
+            deg, bad = string.to_float(a)
+            if bad != "" || !on_foot { refused(r, "bad command", "turn <degrees>: plus to the right, minus to the left") } else {
+                p = f.player as *Player
+                yaw = p.yaw - deg / 57.29578
+                begin(r, TURN)
+                r.target = core.vec3(here.x - core.sin_of(yaw) * 20.0, 0.0, here.z - core.cos_of(yaw) * 20.0)
+            }
+        }
+        "walk" -> {
+            metres, bad = string.to_float(a)
+            if bad != "" || !on_foot { refused(r, "bad command", "walk <metres>") } else {
+                fwd = player.forward(f.player as *Player)
+                begin(r, WALK)
+                drop_path(r)
+                r.onward = false
+                r.ashore = false
+                r.target = core.vec3(here.x + fwd.x * metres, 0.0, here.z + fwd.z * metres)
+                r.goal = r.target
+                r.stop_within = 0.4
+                r.run = false
+            }
+        }
+        "swing" -> {
+            n, bad = string.to_int(a)
+            if bad != "" { n = 1 }
+            if !on_foot { refused(r, "not on foot", "Climb down first") } else {
+                begin(r, SWING)
+                r.swings_left = n
+            }
+        }
+        "gather" -> {
+            secs, bad = string.to_float(a)
+            if bad != "" { secs = 20.0 }
+            if !on_foot { refused(r, "not on foot", "Climb down first") } else if rules.full(l) { refused(r, "sack full", "Sell it at the trailer") } else {
+                begin(r, GATHER)
+                r.seconds = secs
+                r.held_before = rules.held(l)
+                r.last_take = 0.0
+            }
+        }
+        "use" -> {
+            if !on_foot { refused(r, "not on foot", "Climb down first") } else {
+                p = f.player as *Player
+                act = usable.focus(f.usables as *Usables, p.eye, p.look)
+                if act == null { refused(r, "nothing in reach", "Nothing to use is in front of him") } else {
+                    begin(r, USE)
+                    r.used = string.copy(usable.action_label(act))
+                    r.seconds = 1.4
+                }
+            }
+        }
+        "wait" -> {
+            secs, bad = string.to_float(a)
+            if bad != "" { secs = 1.0 }
+            begin(r, WAIT)
+            r.seconds = secs
+        }
+        "sell" -> {
+            worth = rules.sack_value(l)
+            if flat(here, uses.trailer_at()) > 5.5 {
+                refused(r, "not at the trailer", "He is ${num(flat(here, uses.trailer_at()))} m from it")
+            } else if worth <= 0.0 {
+                refused(r, "sack empty", "Nothing to sell")
+            } else {
+                news.sell(f)
+                done(r, "sold", "Sold for $${rules.dollars(worth)}", (worth + 0.5) as int)
+            }
+        }
+        "buy" -> { buy(r, f, here, a) }
+        "say" -> {
+            n = string.length(command)
+            if n > 4 { gamehud.say(f.hud as *GameHud, string.substring(command, 4, n)) }
+            done(r, "said", "", 0)
+        }
+        "view" -> {
+            f.third = a == "third"
+            done(r, "view", a, 0)
+        }
+        // the debug start's levers, on a farm already running
+        "hour" -> {
+            h, bad = string.to_float(a)
+            if bad != "" || f.day == null { refused(r, "bad command", "hour <0-24>") } else {
+                (f.day as *Daytime).hour = h
+                done(r, "hour set", "", 0)
+            }
+        }
+        "money" -> {
+            m, bad = string.to_float(a)
+            if bad != "" { refused(r, "bad command", "money <dollars>") } else {
+                l.money = m
+                done(r, "money set", "", m as int)
+            }
+        }
+        "weather" -> {
+            if f.day == null { refused(r, "bad command", "No sky yet") } else {
+                d = f.day as *Daytime
+                d.showering = false
+                d.storm = false
+                d.shower_clock = 99999.0
+                daytime.start_weather(d, a)
+                done(r, "weather set", a, 0)
+            }
+        }
+        "quit" -> {
+            r.quit = true
+            done(r, "quitting", "", 0)
+        }
+        _ -> { refused(r, "unknown command", "No command is called ${verb}") }
+    }
+    string.array_free(words)
+}
+
+// A row of the shop bought at the stall, or a field at its sign.
+buy(r: *Remote, f: *Farm, here: Vec3, what: string) {
+    l = f.ledger as *Ledger
+    id = what
+    fi = field_row(what)
+    if fi >= 0 { id = "field:${what}" }
+    row = rules.shop_row(id)
+    if row < 0 {
+        refused(r, "unknown item", "The shop has nothing called ${what}")
+        return
+    }
+    if fi >= 0 {
+        if flat(here, sign_of(f, fi)) > 5.0 {
+            refused(r, "not at the sign", "A field is bought at its FOR SALE sign: goto ${what}-sign")
+            return
+        }
+    } else if flat(here, uses.stall_at()) > 5.0 {
+        refused(r, "not at the stall", "The shop is at the stall: goto stall")
+        return
+    }
+    why = rules.buy(l, row)
+    if why != "" {
+        refused(r, outcome_of(why), "${rules.shop_name(row)}: ${why}")
+        return
+    }
+    news.bought(f, row)
+    done(r, "bought", rules.shop_name(row), rules.shop_price(row) as int)
+}
+
+// Turned towards the target at the turning rate; true once he faces it.
+turn_to(p: *Player, at: Vec3, delta: float) -> bool {
+    here = player.feet(p)
+    want = core.atan2_of(0.0 - (at.x - here.x), 0.0 - (at.z - here.z))
+    d = want - p.yaw
+    while d > 3.14159265 { d = d - 6.2831853 }
+    while d < 0.0 - 3.14159265 { d = d + 6.2831853 }
+    step = TURN_RATE * delta
+    if d > step { d = step }
+    if d < 0.0 - step { d = 0.0 - step }
+    p.yaw = p.yaw + d
+    p.pitch = p.pitch * (1.0 - core.clampf(delta * 4.0, 0.0, 1.0))
+    left = want - p.yaw
+    while left > 3.14159265 { left = left - 6.2831853 }
+    while left < 0.0 - 3.14159265 { left = left + 6.2831853 }
+    return left < 0.05 && left > 0.0 - 0.05
+}
+
+// ── The way there (ae3d.nav) ───────────────────────────────────────────
+
+// The ground he can walk, a cell a metre: found once by feeling for what is
+// solid (the fences, walls and machines' static colliders) between each
+// cell and the next, knee high.
+const GX0 = -150.0
+const GZ0 = -140.0
+const GX1 = 160.0
+const GZ1 = 140.0
+
+feel(fl: *FlowField, ph: *Physics, ax: float, az: float, bx: float, bz: float, up: float) {
+    a = core.vec3(ax, land.ground_at(ax, az) + up, az)
+    b = core.vec3(bx, land.ground_at(bx, bz) + up, bz)
+    d = core.v3_sub(b, a)
+    len = core.v3_len(d)
+    dir = core.v3_mul(d, 1.0 / len)
+    hit = physics.ray_static_distance(ph, a, dir, len)
+    if hit >= 0.0 && hit < len {
+        hx = a.x + dir.x * hit
+        hz = a.z + dir.z * hit
+        nav.flow_block(fl, hx - 0.05, hz - 0.05, hx + 0.05, hz + 0.05)
+    }
+}
+
+// A cell felt across, three lines each way, at the knee and at the chest: a
+// post or a table's edge no wider than a hand is still met.
+feel_cell(fl: *FlowField, ph: *Physics, x: float, z: float) {
+    k = 0
+    while k < 3 {
+        o = 0.17 + 0.33 * (k as float)
+        feel(fl, ph, x, z + o, x + 1.0, z + o, 0.5)
+        feel(fl, ph, x + o, z, x + o, z + 1.0, 0.5)
+        feel(fl, ph, x, z + o, x + 1.0, z + o, 1.2)
+        feel(fl, ph, x + o, z, x + o, z + 1.0, 1.2)
+        k = k + 1
+    }
+}
+
+walkable(r: *Remote, e: *Engine) -> *FlowField {
+    if r.ground != null { return r.ground as *FlowField }
+    fl = nav.flow_new(GX0, GZ0, GX1, GZ1, 1.0)
+    ph = physics.of(e)
+    if ph != null {
+        z = GZ0
+        while z < GZ1 - 0.5 {
+            x = GX0
+            while x < GX1 - 0.5 {
+                feel_cell(fl, ph, x, z)
+                x = x + 1.0
+            }
+            z = z + 1.0
+        }
+    }
+    nav.flow_clearance(fl, 1, 12)
+    r.ground = fl as ptr
+    return fl
+}
+
+// Nothing solid between two points, knee high: a step he can take.
+clear_to(e: *Engine, a: Vec3, b: Vec3) -> bool {
+    ph = physics.of(e)
+    if ph == null { return true }
+    from = core.vec3(a.x, land.ground_at(a.x, a.z) + 0.6, a.z)
+    to = core.vec3(b.x, land.ground_at(b.x, b.z) + 0.6, b.z)
+    d = core.v3_sub(to, from)
+    len = core.v3_len(d)
+    if len < 0.01 { return true }
+    hit = physics.ray_static_distance(ph, from, core.v3_mul(d, 1.0 / len), len)
+    return hit < 0.0 || hit >= len
+}
+
+drop_path(r: *Remote) {
+    if r.path != null { nav.path_free(r.path as *Path) }
+    r.path = null
+    r.corner = 0
+}
+
+// The walk from `here` to `at` round what stands between: the path to the
+// place itself or, when something solid stands on it (the trailer, the
+// stall), to the cheapest spot within reach of it. No way found: straight
+// there, to be told it is blocked.
+route(r: *Remote, e: *Engine, here: Vec3, at: Vec3) {
+    drop_path(r)
+    fl = walkable(r, e)
+    // from where he stands or, standing against something solid (the bed,
+    // the trailer), from a step away from it
+    from = here
+    if nav.flow_blocked(fl, here.x, here.z) {
+        k = 0
+        found = false
+        while k < 16 && !found {
+            a = (k as float) * 0.7853982
+            rad = 1.0
+            if k >= 8 { rad = 2.0 }
+            spot = core.vec3(here.x + core.sin_of(a) * rad, 0.0, here.z + core.cos_of(a) * rad)
+            if !nav.flow_blocked(fl, spot.x, spot.z) && clear_to(e, here, spot) {
+                from = spot
+                found = true
+            }
+            k = k + 1
+        }
+    }
+    best = nav.flow_path(fl, from, at)
+    if best.cost < 0 {
+        ring = 1
+        while ring <= 2 {
+            k = 0
+            while k < 12 {
+                a = (k as float) * 0.5235988
+                rad = 1.5 * (ring as float)
+                spot = core.vec3(at.x + core.sin_of(a) * rad, 0.0, at.z + core.cos_of(a) * rad)
+                p = nav.flow_path(fl, from, spot)
+                if p.cost >= 0 && (best.cost < 0 || p.cost < best.cost) {
+                    nav.path_free(best)
+                    best = p
+                } else { nav.path_free(p) }
+                k = k + 1
+            }
+            ring = ring + 1
+        }
+    }
+    if best.cost < 0 || best.count < 1 {
+        nav.path_free(best)
+        return
+    }
+    r.path = best as ptr
+    r.corner = 0
+    if best.count > 1 { r.corner = 1 }
+    r.target = core.vec3(nav.path_point_x(best, r.corner), 0.0, nav.path_point_z(best, r.corner))
+}
+
+// A frame of the queue, before the farmer's: the command in hand carried
+// on (and answered when it ends), or the next one read.
+frame(rp: ptr, f: *Farm, e: *Engine, delta: float) {
+    if rp == null { return }
+    r = rp as *Remote
+    if r.quit { engine.engine_stop(e) }
+    l = f.ledger as *Ledger
+    p = null as *Player
+    if f.player != null {
+        p = f.player as *Player
+        p.steer = false
+    }
+    r.clock = r.clock + delta
+    if r.doing == WALK && p != null {
+        here = player.feet(p)
+        // round a corner of the path and on to the next
+        if r.path != null {
+            pa = r.path as *Path
+            if flat(here, r.target) < 0.9 && r.corner < pa.count - 1 {
+                r.corner = r.corner + 1
+                r.target = core.vec3(nav.path_point_x(pa, r.corner), 0.0, nav.path_point_z(pa, r.corner))
+                r.nearest = 99999.0
+            }
+        }
+        left = flat(here, r.goal)
+        to_corner = flat(here, r.target)
+        faced = turn_to(p, r.target, delta)
+        p.steer = true
+        p.steer_ahead = 0.0
+        if faced || r.clock > 0.6 { p.steer_ahead = 1.0 }
+        p.steer_run = r.run
+        // getting nearer, or not: sliding along a fence is not
+        if to_corner < r.nearest - 0.25 {
+            r.nearest = to_corner
+            r.still = 0.0
+        } else if p.steer_ahead > 0.0 { r.still = r.still + delta }
+        last = r.path == null || r.corner >= (r.path as *Path).count - 1
+        if left <= r.stop_within && r.ashore {
+            r.ashore = false
+            r.goal = r.final
+            r.target = r.final
+            r.stop_within = 3.4
+            r.nearest = 99999.0
+            route(r, e, here, r.final)
+        } else if (left <= r.stop_within || (last && to_corner < 0.9)) && r.onward {
+            r.onward = false
+            drop_path(r)
+            r.goal = r.beyond
+            r.target = r.beyond
+            r.stop_within = 1.0
+            r.nearest = 99999.0
+        } else if left <= r.stop_within || (last && to_corner < 0.9) {
+            p.steer = false
+            done(r, "arrived", "", 0)
+        } else if r.still > BLOCKED_AFTER {
+            p.steer = false
+            refused(r, "blocked", "Something is in the way, ${num(left)} m short, at ${num(here.x)} ${num(here.z)}")
+        } else if r.clock > 180.0 {
+            p.steer = false
+            refused(r, "too far", "Still ${num(left)} m short after three minutes")
+        }
+    }
+    if r.doing == TURN && p != null {
+        if turn_to(p, r.target, delta) || r.clock > 4.0 { done(r, "facing", "", 0) }
+    }
+    if r.doing == SWING {
+        r.want_swing = r.swings_left > 0
+        if r.swing_done {
+            r.swing_done = false
+            r.swings_left = r.swings_left - 1
+            if r.swings_left <= 0 {
+                if r.count > 0 { done(r, "cut", "${r.count} plants fell", r.count) } else { done(r, "cut nothing", "No ripe crop of his was in the blade's reach", 0) }
+            }
+        } else if r.clock > 30.0 {
+            refused(r, "no swing", "The scythe did not swing (a menu open, or the rod out)")
+        }
+    }
+    if r.doing == GATHER {
+        r.want_gather = true
+        took = rules.held(l) - r.held_before
+        if took > r.count { r.last_take = 0.0 } else { r.last_take = r.last_take + delta }
+        r.count = took
+        if rules.full(l) {
+            done(r, "sack full", "${took} grain gathered", took)
+        } else if r.clock >= r.seconds || (r.last_take > 1.2 && r.clock > 1.2) {
+            if took > 0 { done(r, "gathered", "${took} grain gathered", took) } else { done(r, "nothing to gather", "No grain lies in reach", 0) }
+        }
+    }
+    if r.doing == USE {
+        r.want_use = true
+        if r.clock >= r.seconds { done(r, "used", r.used, 0) }
+    }
+    if r.doing == WAIT && r.clock >= r.seconds { done(r, "waited", "", 0) }
+    if r.doing != IDLE || r.dir == "" { return }
+    // the next request, looked for twenty times a second
+    r.poll = r.poll - delta
+    if r.poll > 0.0 { return }
+    r.poll = 0.05
+    path = "${r.dir}/request"
+    if fs.exists(path) == 0 { return }
+    text, bad = fs.read(path)
+    _u = fs.unlink(path)
+    if bad != "" { return }
+    line = string.trim(text)
+    if string.length(line) < 3 {
+        refused(r, "bad request", "A request is `C <command>` or `F <question>`")
+        return
+    }
+    body = string.substring(line, 2, string.length(line))
+    if string.starts_with(line, "F ") == 1 {
+        answer(r, 0, "answered", "", 0, ask(f, e, body))
+    } else {
+        perform(r, f, e, body)
+    }
+}

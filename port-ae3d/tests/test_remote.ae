@@ -1,0 +1,127 @@
+// The farm steered from outside (farm.remote): the words it answers in.
+// Which band a distance is in, which side a thing is on, what a refusal at
+// the shop is called, and where the named places are. The queue itself,
+// with the farmer walking, is held by tests/rexx (run_script_tests.sh),
+// against the game.
+
+import std.spec
+import ae3d.core
+import ae3d.core (Vec3)
+import farm.game (Farm)
+import farm.remote
+import farm.rules
+import farm.uses
+// what the frame's modules lean on, as main.ae brings them in
+import farm.scythe
+import farm.player
+import farm.machines
+import farm.life
+import farm.daytime
+import farm.fishing
+import farm.harvest
+import farm.sound
+import farm.gamehud
+import farm.screens
+import farm.fieldsigns
+import farm.crops
+import farm.avatar
+import farm.finale
+import farm.dressing
+import farm.meadow
+
+main() {
+    fw = spec.init()
+    println("the farm steered from outside (farm.remote)")
+    spec.describe(fw, "bands") {
+        spec.it("near is within fifteen metres") callback {
+            spec.assert_str_eq(remote.band_of(0.0), "near")
+            spec.assert_str_eq(remote.band_of(14.9), "near")
+        }
+        spec.it("mid is from fifteen to sixty") callback {
+            spec.assert_str_eq(remote.band_of(15.0), "mid")
+            spec.assert_str_eq(remote.band_of(59.9), "mid")
+        }
+        spec.it("far is sixty and beyond") callback {
+            spec.assert_str_eq(remote.band_of(60.0), "far")
+            spec.assert_str_eq(remote.band_of(400.0), "far")
+        }
+    }
+    spec.describe(fw, "sides") {
+        here = core.vec3(0.0, 0.0, 0.0)
+        // yaw 0 looks along -z
+        spec.it("straight ahead is 0 degrees") callback {
+            spec.assert_near(remote.bearing_of(0.0, here, core.vec3(0.0, 0.0, 0.0 - 10.0)), 0.0, 0.01)
+        }
+        spec.it("a thing to the east of a farmer facing north is to his right") callback {
+            d = remote.bearing_of(0.0, here, core.vec3(10.0, 0.0, 0.0))
+            spec.assert_near(d, 90.0, 0.01)
+            spec.assert_str_eq(remote.side_of(d), "right")
+        }
+        spec.it("a thing to the west is to his left") callback {
+            d = remote.bearing_of(0.0, here, core.vec3(0.0 - 10.0, 0.0, 0.0))
+            spec.assert_near(d, 0.0 - 90.0, 0.01)
+            spec.assert_str_eq(remote.side_of(d), "left")
+        }
+        spec.it("turned to face east, the same thing is ahead") callback {
+            d = remote.bearing_of(0.0 - 1.5707963, here, core.vec3(10.0, 0.0, 0.0))
+            spec.assert_near(d, 0.0, 0.01)
+            spec.assert_str_eq(remote.side_of(d), "ahead")
+        }
+        spec.it("ahead is within thirty degrees, behind past a hundred and fifty") callback {
+            spec.assert_str_eq(remote.side_of(30.0), "ahead")
+            spec.assert_str_eq(remote.side_of(0.0 - 30.0), "ahead")
+            spec.assert_str_eq(remote.side_of(31.0), "right")
+            spec.assert_str_eq(remote.side_of(0.0 - 149.0), "left")
+            spec.assert_str_eq(remote.side_of(150.0), "behind")
+            spec.assert_str_eq(remote.side_of(0.0 - 180.0), "behind")
+        }
+    }
+    spec.describe(fw, "the shop's refusals") {
+        l = rules.ledger()
+        spec.it("too little money is no funds") callback {
+            spec.assert_str_eq(remote.outcome_of(rules.why_not(l, rules.shop_row("tractor"))), "no funds")
+        }
+        spec.it("a row that needs another is locked") callback {
+            l.money = 100000.0
+            spec.assert_str_eq(remote.outcome_of(rules.why_not(l, rules.shop_row("combine"))), "locked")
+        }
+        spec.it("a row already bought is owned") callback {
+            l.money = 100000.0
+            _b = rules.buy(l, rules.shop_row("tractor"))
+            spec.assert_str_eq(remote.outcome_of(rules.why_not(l, rules.shop_row("tractor"))), "owned")
+        }
+        spec.it("nothing against it is bought") callback {
+            spec.assert_str_eq(remote.outcome_of(""), "bought")
+        }
+    }
+    spec.describe(fw, "places") {
+        f = heap.new(Farm)
+        spec.it("the trailer and the stall are where farm.uses has them") callback {
+            at, known = remote.place_at(f, "trailer")
+            spec.assert_true(known)
+            spec.assert_near(at.x, uses.trailer_at().x, 0.001)
+            st, known2 = remote.place_at(f, "stall")
+            spec.assert_true(known2)
+            spec.assert_near(st.z, uses.stall_at().z, 0.001)
+        }
+        spec.it("a field by its id is a point inside it") callback {
+            at, known = remote.place_at(f, "barley")
+            spec.assert_true(known)
+            spec.assert_true(at.x > rules.field_rect(1, 0) && at.x < rules.field_rect(1, 2))
+            spec.assert_true(at.z > rules.field_rect(1, 1) && at.z < rules.field_rect(1, 3))
+        }
+        spec.it("a field's sign stands outside it") callback {
+            at, known = remote.place_at(f, "barley-sign")
+            spec.assert_true(known)
+            inside = at.x > rules.field_rect(1, 0) && at.x < rules.field_rect(1, 2) && at.z > rules.field_rect(1, 1) && at.z < rules.field_rect(1, 3)
+            spec.assert_false(inside)
+        }
+        spec.it("a machine not bought is no place, and neither is nonsense") callback {
+            _a, known = remote.place_at(f, "tractor")
+            spec.assert_false(known)
+            _b, known2 = remote.place_at(f, "nowhere")
+            spec.assert_false(known2)
+        }
+    }
+    return spec.run_summary(fw)
+}
