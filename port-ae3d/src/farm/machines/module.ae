@@ -369,6 +369,20 @@ speed(m: *Machine) -> float { return vehicle.speed(car.vehicle_of(m.car as *Car)
 // Where a point in the chassis's frame is in the world.
 world(m: *Machine, local: Vec3) -> Vec3 { return core.v3_add(position(m), core.quat_apply(rotation(m), local)) }
 
+// Where the farmer climbing down lands: beside the cab on its left, his
+// middle a metre above the ground there.
+step_down(m: *Machine) -> Vec3 {
+    side = world(m, core.vec3(0.0 - 2.4, 0.0, 0.0))
+    return core.vec3(side.x, land.ground_at(side.x, side.z) + 1.0, side.z)
+}
+
+// The yaw he faces once down (farm.player's: 0 along -z, growing to the
+// left): the way the machine faces.
+facing_out(m: *Machine) -> float {
+    fwd = forward(m)
+    return core.atan2_of(0.0 - fwd.x, 0.0 - fwd.z)
+}
+
 // The body, its moving parts and its load where the chassis is.
 place_body(m: *Machine) {
     at = position(m)

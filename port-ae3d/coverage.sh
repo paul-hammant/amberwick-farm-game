@@ -4,7 +4,7 @@
 #
 #   suites   every tests/test_*.ae built with --coverage and run
 #   game     the game built with --coverage and run through every demo
-#            (AMBERWICK_DEMO=1..14, each stands where it plays) and a few
+#            (AMBERWICK_DEMO=1..15, each stands where it plays) and a few
 #            starts (night, rain, crows, Low, third person, flying, a save
 #            and a continue from it)
 #   report   the table: per module, its lines, and the share the suites run,
@@ -47,7 +47,7 @@ game() {
   B=$OUT/game/amberwick
   "$AE" build src/main.ae --coverage -o $B > $OUT/game/build.log 2>&1 || { echo "the game did not build"; return 1; }
   play() { env "$@" AE3D_API=vulkan AE3D_ROOT=ext/ae3d AE3D_HIDDEN=1 AE3D_TICK=60 AE3D_WIDTH=320 AE3D_HEIGHT=180 ./$B > /dev/null 2>&1; }
-  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do play AE3D_FRAMES=600 AMBERWICK_DEMO=$n; done
+  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do play AE3D_FRAMES=600 AMBERWICK_DEMO=$n; done
   play AE3D_FRAMES=3000 AMBERWICK_HOUR=19.6
   play AE3D_FRAMES=1200 AMBERWICK_WEATHER=storm
   play AE3D_FRAMES=2400 AMBERWICK_CROWS=1 AMBERWICK_ALL=1

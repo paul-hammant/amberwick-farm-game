@@ -1,0 +1,299 @@
+// The crows (farm.life's crow_step): away, coming in to a field of ours,
+// down in it eating, and going, scared off by the farmer, a machine or the
+// Scarecrow. A small Life holds just the two flocks (the crows and the
+// rooks circling over them); the fields are real (farm.crops) on an
+// engine that is never run. The flocks are never flown: the birds are put
+// where the step would have flown them.
+
+import std.spec
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.loader
+import ae3d.creatures
+import ae3d.core (Vec3)
+import farm.crops
+import farm.crops (Field)
+import farm.life
+import farm.life (Life)
+import farm.rules
+import farm.rules (Ledger)
+
+const HOME = 0
+const BARLEY = 1
+const PUMPKINS = 4
+const TICK = 0.05
+
+far() -> Vec3 { return core.vec3(0.0 - 400.0, 0.0, 0.0 - 400.0) }
+
+small_life() -> *Life {
+    w = heap.new(Life)
+    w.crows = creatures.flock(loader.cube(0.2), life.CROWS) as ptr
+    w.circlers = creatures.flock(loader.cube(0.2), life.CIRCLERS) as ptr
+    w.crow_field = 0 - 1
+    put_crows(w, 70.0, 25.0, 50.0)
+    return w
+}
+
+// Every crow at (x, y, z).
+put_crows(w: *Life, x: float, y: float, z: float) {
+    k = 0
+    while k < life.CROWS {
+        creatures.set_position(w.crows as *Flock, k, core.vec3(x, y, z))
+        k = k + 1
+    }
+}
+
+// A step with the farmer and the machine far off, and no scarecrow.
+step(w: *Life, fields: ptr, l: *Ledger) { life.crow_step(w, TICK, far(), far(), fields, l, false) }
+
+field_at(fields: ptr, j: int) -> *Field { return list.get_raw(fields, j) as *Field }
+
+standing_count(f: *Field) -> int {
+    n = 0
+    k = 0
+    while k < f.count {
+        if crops.standing(f, k) { n = n + 1 }
+        k = k + 1
+    }
+    return n
+}
+
+// Steps until they come (a field picked), each wait cut short.
+until_coming(w: *Life, fields: ptr, l: *Ledger) {
+    tries = 0
+    while w.crow_state == 0 && tries < 50 {
+        w.crow_clock = 0.0
+        step(w, fields, l)
+        tries = tries + 1
+    }
+}
+
+// Coming, then put over where they come down, and down.
+until_down(w: *Life, fields: ptr, l: *Ledger) {
+    until_coming(w, fields, l)
+    put_crows(w, w.crow_x, 3.0, w.crow_z)
+    step(w, fields, l)
+}
+
+coming(fw: @keep ptr, fields: ptr) {
+    spec.describe(fw, "coming in") {
+        l = rules.ledger()
+        w = small_life()
+        w.crow_clock = 5.0
+        step(w, fields, l)
+        spec.it("away, they wait for their clock") callback { spec.assert_eq(w.crow_state, 0) }
+        until_coming(w, fields, l)
+        home = field_at(fields, HOME)
+        spec.it("then come to a field of ours with a crop standing: the home wheat") callback {
+            spec.assert_eq(w.crow_state, 1)
+            spec.assert_eq(w.crow_field, HOME)
+        }
+        spec.it("to somewhere in its middle half") callback {
+            spec.assert_true(w.crow_x >= home.x0 + (home.x1 - home.x0) * 0.25 - 0.01)
+            spec.assert_true(w.crow_x <= home.x0 + (home.x1 - home.x0) * 0.75 + 0.01)
+            spec.assert_true(w.crow_z >= home.z0 + (home.z1 - home.z0) * 0.25 - 0.01)
+            spec.assert_true(w.crow_z <= home.z0 + (home.z1 - home.z0) * 0.75 + 0.01)
+        }
+        spec.it("given a minute to get there") callback { spec.assert_near(w.crow_clock, 60.0, 0.001) }
+        put_crows(w, w.crow_x + 20.0, 20.0, w.crow_z)
+        step(w, fields, l)
+        spec.it("still 20 m off, they are still coming") callback {
+            spec.assert_eq(w.crow_state, 1)
+            spec.assert_false(w.crows_in)
+        }
+        put_crows(w, w.crow_x + 5.0, 6.0, w.crow_z)
+        step(w, fields, l)
+        spec.it("within 8 m, they come down into it") callback {
+            spec.assert_true(life.crows_down(w))
+            spec.assert_true(w.crows_in)
+            spec.assert_near(life.crows_at(w).x, w.crow_x, 0.0001)
+        }
+        spec.it("for a minute and a half at most") callback { spec.assert_near(w.crow_clock, 90.0, 0.001) }
+    }
+}
+
+not_ours(fw: @keep ptr, e: *Engine) {
+    spec.describe(fw, "with nothing of ours to eat") {
+        l = rules.ledger()
+        (l.fields as int[])[PUMPKINS] = 1
+        theirs = list.new()
+        list.add_raw(theirs, crops.field(e, BARLEY, 400) as ptr)
+        list.add_raw(theirs, crops.field(e, PUMPKINS, 400) as ptr)
+        w = small_life()
+        w.crow_clock = 0.0
+        step(w, theirs, l)
+        spec.it("not the barley we have not bought, nor our pumpkins: they stay away") callback { spec.assert_eq(w.crow_state, 0) }
+        spec.it("and look again in half a minute") callback { spec.assert_near(w.crow_clock, 30.0, 0.001) }
+        none_at_all = list.new()
+        w.crow_clock = 0.0
+        step(w, none_at_all, l)
+        spec.it("with no fields at all, the same") callback {
+            spec.assert_eq(w.crow_state, 0)
+            spec.assert_near(w.crow_clock, 30.0, 0.001)
+        }
+    }
+}
+
+eating(fw: @keep ptr, fields: ptr) {
+    spec.describe(fw, "down in the wheat") {
+        l = rules.ledger()
+        w = small_life()
+        home = field_at(fields, HOME)
+        until_down(w, fields, l)
+        // every crow over one standing clump near where they came down
+        k = 0
+        best = 0 - 1
+        best_d = 1.0e9
+        while k < home.count {
+            dx = crops.foot_x(home, k) - w.crow_x
+            dz = crops.foot_z(home, k) - w.crow_z
+            if crops.standing(home, k) && dx * dx + dz * dz < best_d {
+                best = k
+                best_d = dx * dx + dz * dz
+            }
+            k = k + 1
+        }
+        put_crows(w, crops.foot_x(home, best), 0.3, crops.foot_z(home, best))
+        before = standing_count(home)
+        grain = l.grain
+        step(w, fields, l)
+        spec.it("they eat the clump under them at once") callback {
+            spec.assert_false(crops.standing(home, best))
+            spec.assert_true(standing_count(home) < before)
+        }
+        spec.it("down to stubble that grows back: not cut") callback {
+            spec.assert_near(crops.growth(home, best), 0.35, 0.0001)
+            spec.assert_near(crops.cut(home, best), 0.0, 0.0001)
+        }
+        spec.it("and none of it is ours: no grain, nothing cut") callback {
+            spec.assert_eq(l.grain, grain)
+            spec.assert_eq(l.cut, 0)
+        }
+        eaten = before - standing_count(home)
+        spec.it("three clumps at most a bite") callback { spec.assert_true(eaten <= 3) }
+        t = 0.0
+        while t < 0.5 {
+            step(w, fields, l)
+            t = t + TICK
+        }
+        spec.it("then nothing more for the bite's while") callback { spec.assert_eq(before - standing_count(home), eaten) }
+        t = 0.0
+        while t < 6.0 {
+            step(w, fields, l)
+            t = t + TICK
+        }
+        spec.it("a bite every 0.6 s: in six seconds, more") callback { spec.assert_true(before - standing_count(home) > eaten) }
+        spec.it("only near the birds: within a metre of them") callback {
+            k2 = 0
+            far_eaten = 0
+            while k2 < home.count {
+                dx = crops.foot_x(home, k2) - crops.foot_x(home, best)
+                dz = crops.foot_z(home, k2) - crops.foot_z(home, best)
+                if !crops.standing(home, k2) && (dx * dx + dz * dz) > 4.0 && crops.growth(home, k2) < 0.4 { far_eaten = far_eaten + 1 }
+                k2 = k2 + 1
+            }
+            spec.assert_eq(far_eaten, 0)
+        }
+        spec.it("still there: not scared") callback { spec.assert_true(life.crows_down(w)) }
+    }
+}
+
+scared(fw: @keep ptr, fields: ptr) {
+    spec.describe(fw, "scared off") {
+        l = rules.ledger()
+        w = small_life()
+        until_down(w, fields, l)
+        here = core.vec3(w.crow_x + 9.0, 0.0, w.crow_z)
+        life.crow_step(w, TICK, here, far(), fields, l, false)
+        spec.it("the farmer within 10 m: up they go") callback {
+            spec.assert_eq(w.crow_state, 3)
+            spec.assert_true(w.crows_off)
+            spec.assert_false(life.crows_down(w))
+        }
+        m = small_life()
+        until_down(m, fields, l)
+        life.crow_step(m, TICK, core.vec3(m.crow_x + 11.0, 0.0, m.crow_z), far(), fields, l, false)
+        spec.it("11 m off, he does not") callback { spec.assert_true(life.crows_down(m)) }
+        life.crow_step(m, TICK, far(), core.vec3(m.crow_x, 0.0, m.crow_z + 15.0), fields, l, false)
+        spec.it("a machine within 16 m does") callback {
+            spec.assert_eq(m.crow_state, 3)
+            spec.assert_true(m.crows_off)
+        }
+        full = small_life()
+        until_down(full, fields, l)
+        full.crow_clock = TICK * 0.5
+        step(full, fields, l)
+        spec.it("left alone a minute and a half, they go of their own accord: not scared") callback {
+            spec.assert_eq(full.crow_state, 3)
+            spec.assert_false(full.crows_off)
+        }
+        s = small_life()
+        until_coming(s, fields, l)
+        put_crows(s, s.crow_x + 50.0, 25.0, s.crow_z)
+        life.crow_step(s, TICK, far(), far(), fields, l, true)
+        spec.it("the Scarecrow turns them away 60 m out, before they land") callback {
+            spec.assert_eq(s.crow_state, 3)
+            spec.assert_true(s.scared_away)
+            spec.assert_false(s.crows_in)
+        }
+        n = small_life()
+        until_coming(n, fields, l)
+        put_crows(n, n.crow_x + 70.0, 25.0, n.crow_z)
+        life.crow_step(n, TICK, far(), far(), fields, l, true)
+        spec.it("further off, it has not yet") callback {
+            spec.assert_eq(n.crow_state, 1)
+            spec.assert_false(n.scared_away)
+        }
+    }
+}
+
+going(fw: @keep ptr, fields: ptr) {
+    spec.describe(fw, "going") {
+        l = rules.ledger()
+        w = small_life()
+        until_down(w, fields, l)
+        life.crows_leave(w)
+        spec.it("half a minute to be gone") callback {
+            spec.assert_eq(w.crow_state, 3)
+            spec.assert_near(w.crow_clock, 30.0, 0.001)
+        }
+        step(w, fields, l)
+        spec.it("still close, still going") callback { spec.assert_eq(w.crow_state, 3) }
+        put_crows(w, w.crow_x + 260.0, 30.0, w.crow_z)
+        step(w, fields, l)
+        spec.it("250 m off, they are away") callback { spec.assert_eq(w.crow_state, 0) }
+        spec.it("and do not come back for two and a half to four and a half minutes") callback {
+            spec.assert_true(w.crow_clock >= 150.0 - TICK)
+            spec.assert_true(w.crow_clock <= 270.0)
+        }
+        g = small_life()
+        until_down(g, fields, l)
+        life.crows_leave(g)
+        t = 0.0
+        while g.crow_state == 3 && t < 40.0 {
+            step(g, fields, l)
+            t = t + TICK
+        }
+        spec.it("or, held near, after the half minute") callback {
+            spec.assert_eq(g.crow_state, 0)
+            spec.assert_near(t, 30.0, TICK * 1.5)
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the crows (farm.life)")
+    e = engine.engine_new()
+    fields = list.new()
+    list.add_raw(fields, crops.field(e, HOME, 400) as ptr)
+    list.add_raw(fields, crops.field(e, BARLEY, 400) as ptr)
+    list.add_raw(fields, crops.field(e, PUMPKINS, 400) as ptr)
+    coming(fw, fields)
+    not_ours(fw, e)
+    eating(fw, fields)
+    scared(fw, fields)
+    going(fw, fields)
+    return spec.run_summary(fw)
+}

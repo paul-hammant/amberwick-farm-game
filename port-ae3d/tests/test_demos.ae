@@ -44,9 +44,18 @@ table(fw: @keep ptr) {
         }
         spec.it("demo 12 casts when ready and strikes at the bite") callback {
             twelve = demos.plan(12)
-            spec.assert_false(demos.fish_click(twelve, 0.5, true, false, false))
-            spec.assert_true(demos.fish_click(twelve, 1.5, true, false, false))
-            spec.assert_true(demos.fish_click(twelve, 0.5, false, true, false))
+            spec.assert_false(demos.fish_click(twelve, 0.5, true, false, false, false))
+            spec.assert_true(demos.fish_click(twelve, 1.5, true, false, false, false))
+            spec.assert_true(demos.fish_click(twelve, 0.5, false, true, false, false))
+        }
+        spec.it("and reels in with the marker in the green, and only then") callback {
+            twelve = demos.plan(12)
+            spec.assert_true(demos.fish_click(twelve, 5.0, false, false, true, false))
+            spec.assert_false(demos.fish_click(twelve, 5.0, false, false, false, false))
+        }
+        spec.it("a player who is not in a demo fishes with the mouse") callback {
+            spec.assert_false(demos.fish_click(demos.plan(0), 5.0, true, true, true, false))
+            spec.assert_true(demos.fish_click(demos.plan(0), 5.0, false, false, false, true))
         }
         spec.it("demo 14 buys the crown") callback { spec.assert_str_eq(demos.buying(demos.plan(14), 1.5), "crown") }
         spec.it("a demo not in the table is none") callback { spec.assert_str_eq(demos.plan(99).words, "") }

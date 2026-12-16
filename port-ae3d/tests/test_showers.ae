@@ -1,0 +1,208 @@
+// The showers (farm.daytime): every few minutes rain, now and then a
+// storm, eased in and out; lightning and the thunder after it; a rainbow
+// when a shower ends by day. The daytime is made on an engine that is
+// never run, and stepped as the game steps it: the farm's frame, then the
+// weather's own (ae3d.weather, which the running engine would call).
+
+import std.spec
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.weather
+import ae3d.core (Vec3, Model)
+import ae3d.weather (Weather)
+import farm.daytime
+import farm.daytime (Daytime)
+
+const TICK = 1.0 / 60.0
+
+eye() -> Vec3 { return core.vec3(0.0, 1.7, 18.0) }
+
+frame(d: *Daytime, e: *Engine) {
+    daytime.update(d, e, TICK, eye(), eye())
+    weather.weather_step(d.sky as *Weather, TICK)
+}
+
+frames(d: *Daytime, e: *Engine, seconds: float) {
+    t = 0.0
+    while t < seconds {
+        frame(d, e)
+        t = t + TICK
+    }
+}
+
+sky(d: *Daytime) -> *Weather { return d.sky as *Weather }
+sun(e: *Engine) -> float { return engine.engine_light(e).intensity }
+
+// A day held at `hour`, a frame on so the sun is up.
+day_at(hour: float) -> *Daytime {
+    e = engine.engine_new()
+    d = daytime.daytime(e, hour, true)
+    return d
+}
+
+rainbow_shown(d: *Daytime) -> bool { return (list.get_raw(d.rainbow, 0) as *Model).visible }
+
+shower(fw: @keep ptr) {
+    spec.describe(fw, "a shower") {
+        e = engine.engine_new()
+        d = daytime.daytime(e, 13.0, true)
+        frame(d, e)
+        dry_sun = sun(e)
+        spec.it("the day starts dry") callback {
+            spec.assert_false(daytime.raining(d))
+            spec.assert_eq(weather.weather_kind(sky(d)), weather.CLEAR)
+        }
+        spec.it("the first shower two and a half to four and a half minutes off") callback {
+            spec.assert_true(d.shower_clock >= 150.0 - 1.0)
+            spec.assert_true(d.shower_clock <= 270.0)
+        }
+        d.shower_clock = 0.0
+        frame(d, e)
+        d.storm = false
+        spec.it("then it comes on, for one to two minutes") callback {
+            spec.assert_true(d.showering)
+            spec.assert_true(d.shower_clock >= 59.0)
+            spec.assert_true(d.shower_clock <= 120.0)
+        }
+        spec.it("eased in: not raining yet") callback { spec.assert_false(daytime.raining(d)) }
+        frames(d, e, 4.0)
+        spec.it("in four seconds it is: the crops grow faster, the fish bite sooner") callback {
+            spec.assert_true(daytime.raining(d))
+            spec.assert_eq(weather.weather_kind(sky(d)), weather.RAIN)
+        }
+        frames(d, e, 8.0)
+        spec.it("a plain shower settles at three quarters") callback {
+            spec.assert_near(d.rain, 0.75, 0.0001)
+            spec.assert_near(weather.weather_intensity(sky(d)), 0.75, 0.0001)
+        }
+        spec.it("under its cloud the sun is dimmed") callback { spec.assert_true(sun(e) < dry_sun * 0.8) }
+        frame(d, e)
+        a = weather.weather_particle(sky(d), 10)
+        frame(d, e)
+        b = weather.weather_particle(sky(d), 10)
+        spec.it("and the rain falls: a drop is lower a frame on") callback { spec.assert_true(b.y < a.y) }
+        d.shower_clock = 0.0
+        frame(d, e)
+        spec.it("it ends; the next comes four to seven minutes on") callback {
+            spec.assert_false(d.showering)
+            spec.assert_true(d.shower_clock >= 239.0)
+            spec.assert_true(d.shower_clock <= 420.0)
+        }
+        spec.it("ended by day, a rainbow is to come") callback { spec.assert_near(d.rainbow_t, 100.0, 0.0001) }
+        spec.it("not while it still rains hard") callback { spec.assert_false(rainbow_shown(d)) }
+        frames(d, e, 5.0)
+        spec.it("nor while it still rains at all") callback {
+            spec.assert_true(d.rain > 0.15)
+            spec.assert_false(rainbow_shown(d))
+        }
+        frames(d, e, 4.0)
+        spec.it("eased out, the rainbow shows") callback {
+            spec.assert_true(d.rain < 0.15)
+            spec.assert_true(rainbow_shown(d))
+        }
+        frames(d, e, 2.0)
+        spec.it("and the sky is clear, the sun back") callback {
+            spec.assert_eq(weather.weather_kind(sky(d)), weather.CLEAR)
+            spec.assert_near(sun(e), dry_sun, 0.001)
+        }
+        frames(d, e, 100.0)
+        spec.it("the rainbow fades after its hundred seconds") callback { spec.assert_false(rainbow_shown(d)) }
+    }
+}
+
+night(fw: @keep ptr) {
+    spec.describe(fw, "a shower at night") {
+        e = engine.engine_new()
+        d = daytime.daytime(e, 23.0, true)
+        frame(d, e)
+        d.shower_clock = 0.0
+        frame(d, e)
+        frames(d, e, 2.0)
+        d.shower_clock = 0.0
+        frame(d, e)
+        spec.it("leaves no rainbow") callback { spec.assert_near(d.rainbow_t, 0.0, 0.0001) }
+    }
+}
+
+storm(fw: @keep ptr) {
+    spec.describe(fw, "a storm") {
+        e = engine.engine_new()
+        d = daytime.daytime(e, 13.0, true)
+        frame(d, e)
+        d.shower_clock = 0.0
+        frame(d, e)
+        d.storm = true
+        frames(d, e, 6.0)
+        spec.it("comes on as rain") callback { spec.assert_eq(weather.weather_kind(sky(d)), weather.RAIN) }
+        frames(d, e, 3.0)
+        spec.it("and over six tenths it is a storm") callback { spec.assert_eq(weather.weather_kind(sky(d)), weather.STORM) }
+        frames(d, e, 4.0)
+        spec.it("coming down as hard as it can") callback { spec.assert_near(d.rain, 1.0, 0.0001) }
+        // lightning: how many frames each flash lasts, and the thunder
+        flashes = 0
+        flash_frames = 0
+        thunders = 0
+        since_flash = 0.0
+        thunder_after = 0.0
+        t = 0.0
+        while t < 30.0 {
+            was = weather.weather_flashing(sky(d))
+            frame(d, e)
+            now = weather.weather_flashing(sky(d))
+            if now { flash_frames = flash_frames + 1 }
+            if now && !was {
+                flashes = flashes + 1
+                since_flash = 0.0
+            }
+            since_flash = since_flash + TICK
+            if d.thunder {
+                thunders = thunders + 1
+                thunder_after = since_flash
+            }
+            t = t + TICK
+        }
+        spec.it("lightning flashes, three to nine seconds apart") callback {
+            spec.assert_true(flashes >= 3)
+            spec.assert_true(flashes <= 10)
+        }
+        spec.it("each flash a flicker of three frames, not one") callback { spec.assert_eq(flash_frames, flashes * 3) }
+        spec.it("thunder rolls after each") callback { spec.assert_eq(thunders, flashes) }
+        spec.it("a moment after: within two seconds") callback {
+            spec.assert_true(thunder_after >= 0.6)
+            spec.assert_true(thunder_after <= 2.1)
+        }
+    }
+}
+
+asked_for(fw: @keep ptr) {
+    spec.describe(fw, "weather asked for (AMBERWICK_WEATHER)") {
+        e = engine.engine_new()
+        d = daytime.daytime(e, 13.0, true)
+        daytime.start_weather(d, "storm")
+        frame(d, e)
+        spec.it("a storm, at once and for good") callback {
+            spec.assert_eq(weather.weather_kind(sky(d)), weather.STORM)
+            spec.assert_true(d.shower_clock > 9999.0)
+        }
+        r = day_at(13.0)
+        daytime.start_weather(r, "rain")
+        spec.it("rain") callback {
+            spec.assert_true(daytime.raining(r))
+            spec.assert_false(r.storm)
+        }
+        b = day_at(13.0)
+        daytime.start_weather(b, "rainbow")
+        spec.it("a rainbow") callback { spec.assert_near(b.rainbow_t, 80.0, 0.0001) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("the showers (farm.daytime)")
+    shower(fw)
+    night(fw)
+    storm(fw)
+    asked_for(fw)
+    return spec.run_summary(fw)
+}

@@ -202,10 +202,13 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
   in front of anything solid between it and the machine), cab view, high
   camera. HUD: the trailer's or tank's load bar.
 - Demos: `AMBERWICK_DEMO=7` climbs into the machine in front and drives
-  ahead; `=8` loads the combine's tank and unloads it at the trailer.
+  ahead; `=8` loads the combine's tank and unloads it at the trailer; `=15`
+  drives the tractor a little way and climbs down (climbing down crashed
+  the game until 2026-12-16: the cab's frame went on with no machine).
   `AMBERWICK_TRACTOR`, `_COMBINE`, `_COMBINE_YAW` place them;
   `AMBERWICK_DRIVE_LOG=1` prints the drive.
-- Shots: shots/m-tractor (mowing the home field), m-parked, m-unload.
+- Shots: shots/m-tractor (mowing the home field), m-parked, m-unload,
+  m-driving15, m-climbed-down.
 - To check by hand: the driving feel; the engine's sound.
 
 ## Phase 7: life (done)
@@ -256,13 +259,20 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
   of what yesterday made (banners now carry their own heading).
 - Showers every four to seven minutes (`ae3d.weather`): rain eased in and
   out, one in three a storm with lightning and a thunder roll after each
-  flash; the rain's hiss, muffled indoors. Crops and honey grow by the rain
+  flash; the rain's hiss, muffled indoors. (Until 2026-12-16 the weather
+  was set afresh every frame, which scattered the drops anew, so they never
+  fell, and cut each flash to one frame, so the thunder never came; it is
+  set now only when the rain has changed, and the hour's sun dimmed under
+  the cloud in between.) Crops and honey grow by the rain
   (2.5 times, and slower). A shower ending by day leaves a seven-band
   rainbow east-north-east, opposite the low sun, for a minute or two.
 - HUD: the day and the hour beside the level.
 - Debug: `AMBERWICK_WEATHER=rain`, `storm`, `rainbow`; `AMBERWICK_DEMO=9`
   goes to bed (stand in front of it).
-- Shots: shots/w-night, w-fireflies, w-rain (a storm), w-rainbow, w-morning.
+- Shots: shots/w-night, w-fireflies, w-rain (a storm), w-rainbow, w-morning,
+  w-storm-falling.
+- Left: a storm's sky stays blue with white cloud (as it did before the fix
+  above): the hour sets the sky each frame over the weather's overcast.
 
 ## Phase 9: the rest (done)
 
@@ -299,9 +309,10 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
 - Photo mode (P: no HUD, no tool), the music loop (M), the tutorial's five
   steps (out to the wheat, a cut, the sack, a sale, the tractor; each gives
   way after 90 s).
-- Demos: 10 the title, 11 the pause menu, 12 fishes, 13 rings the bell, 14
-  buys the crown. `AMBERWICK_USE_LOG=1` prints what the eye is on.
-- Shots: shots/r-title, r-pause, r-fishing, r-continue, r-bell, r-crown.
+- Demos: 10 the title, 11 the pause menu, 12 fishes (and, since
+  2026-12-16, reels in with the marker in the green: a perch at 5 s), 13
+  rings the bell, 14 buys the crown. `AMBERWICK_USE_LOG=1` prints what the eye is on.
+- Shots: shots/r-title, r-pause, r-fishing, r-catch, r-continue, r-bell, r-crown.
 
 ## Phase 10: polish (done, with what is left listed below)
 
@@ -484,8 +495,12 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_quality (6) | farm.harvest, farm.dressing, farm.motes, headless | Low's half of the bits, no chimney smoke, no motes |
 | test_sounds (16) | farm.sound over ae3d.synth, rendered offline; farm.life's call gaps | loudness with distance; each new voice sounds, ends when it should, fainter far off; the reel stops with the combine; the village's fireworks fainter; the calls' least gaps |
 | test_loading (5) | farm.loading, alone | the flavour line by how far the build has got |
-| test_demos (10) | farm.demos, alone | the chosen demo's block fills the plan and no other's; the player's input where the demo says nothing |
+| test_demos (17) | farm.demos, alone | the chosen demo's block fills the plan and no other's; each demo's start; demo 12 reels in only in the green; the player's input where the demo says nothing |
 | test_harvest (36) | farm.harvest on real fields (farm.crops) over ae3d.overlap, headless | a swing cuts the ripe wheat in its arc and no more, the grain lies, gathering takes it (no more than asked, no more than fits), a field not bought is not cut but named, stubble then shoot then gold, golden ears into golden grain, the bell cuts every owned field and no other, a machine keeps or drops, a pumpkin picked only once its field is bought and never cut |
+| test_fishing (35) | farm.fishing, headless | the cast (how far, which way, on the water), rain's sooner bites, too early, the bite's 0.8 s, the green's width, the marker there and back, landed into the sack and said, missed, the 8 s reel, perch over trout over carp, the koi about one in thirty and counted, the rod put away |
+| test_crows (29) | farm.life's crows on real fields, headless | only to an owned field with a crop (not one for sale, not pumpkins), into its middle half, down within 8 m, eating at once and every 0.6 s, three clumps a bite, only under them, to regrowing stubble and no grain; off at the farmer within 10 m, a machine within 16 m, of their own accord after 90 s; the Scarecrow at 60 m; gone at 250 m or 30 s, back in 150-270 s |
+| test_showers (26) | farm.daytime over ae3d.weather, headless | when a shower comes and how long, eased in and out, a plain shower at 0.75, the sun dimmed, the drops falling, a rainbow after one by day (not while it rains, not at night, gone after 100 s), the storm over 0.6, flashes of three frames, thunder after each within 0.6-2 s, AMBERWICK_WEATHER |
+| test_climb_down (14) | farm.machines + farm.demos, headless with physics | where he steps down (the machine's left, on the ground, turned or not, off the combine), facing the machine's way, the machine parked; demo 15 climbs down once, at 4 s |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
 Each new suite was shown to fail: the controls with "look" and "strafe" bound
@@ -506,6 +521,12 @@ never moving. The dog chasing at night, chasing hens in the
 coop, sleeping before waiting at the door, never scattering the hens and
 never catching up; and it found a real fault (held at the door when he
 went from waiting to sleeping).
+
+The four suites of 2026-12-16 with 33 faults, all caught (four only after
+their cases were tightened: the green's width, the bite's 0.8 s, the koi's
+share, the rainbow while it still rains). Writing them found two real
+faults: the weather set every frame (no thunder, rain that never fell) and
+climbing down crashing the game.
 
 The fixed places to use moved out of main.ae into farm.uses for this; the
 machines' prompts stay with the machines in main.ae.
@@ -537,26 +558,31 @@ frame by frame: fifteen demo and start frames are identical to the pixel to
 the ones before it, and a save made after demo 2's sale continues with its
 $337.
 
-## Coverage (2026-12-15)
+## Coverage (2026-12-15, rerun 2026-12-16)
 
 `./coverage.sh` builds every suite and the game with `ae build --coverage`,
 runs the suites, plays the game through every demo and a few starts (night,
 a storm, crows, Low, third person, flying, a save and a continue), and
 prints each module's share of lines run by the suites, by the demo runs and
 by either (build/cov/). The demo runs only play; the suites assert. Over
-the 9,349 lines either build compiles:
+the 9,402 lines either build compiles:
 
 | | suites | demo runs | either |
 |---|---|---|---|
-| all farm code | 37.2% | 92.5% | 94.6% |
+| all farm code | 45.4% (37.2% on 12-15, 28.5% before) | 93.1% | 96.6% |
 | farm.harvest | 94.4% (2.0% before test_harvest) | 91.0% | 99.8% |
+| farm.fishing | 80.1% | 80.1% | 100% |
+| farm.daytime | 75.4% | 82.0% | 95.1% |
+| farm.life | 38.6% | 86.5% | 96.0% |
 
 Fully or nearly held by suites: controls, scythe, uses, crop hooks,
-dressing, savegame, demos, harvest, rules (88%). The frame's own modules
-(onfoot, driving, news, world, boot, saves, daytime, the HUD) only play in
-the demo runs. Nothing yet runs: a fish caught or got away
-(fishing.step's later states), crows landing and eating a field, the
-rest of a storm, and climbing down from a machine.
+dressing, savegame, demos, harvest, rules (90%), fishing. The frame's own
+modules (onfoot, driving, news, world, boot, saves, the HUD) only play in
+the demo runs. A fish caught and lost, the crows landing and eating, the
+storm's flashes and thunder and climbing down are now run, and asserted,
+by test_fishing, test_crows, test_showers and test_climb_down (and played
+by demos 12 and 15). What neither runs is small: the top is onfoot.frame
+(26 lines), then the goal row's drawing, the player's step and the menus.
 
 Each demo now says where it starts (farm.demos), so AMBERWICK_DEMO=n plays
 on its own. Demo 1 stands in the home wheat (it swung at the empty yard,

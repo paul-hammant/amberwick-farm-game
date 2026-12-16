@@ -343,16 +343,20 @@ showers(d: *Daytime, delta: float, eye: Vec3) {
     step = delta * 0.08
     if d.rain < want { d.rain = core.clampf(d.rain + step, 0.0, want) }
     if d.rain > want { d.rain = core.clampf(d.rain - step, want, 1.0) }
-    kind = weather.RAIN
-    if d.storm && d.rain > 0.6 { kind = weather.STORM }
+    // a flash the weather threw last frame; looked at first, as setting the
+    // weather ends one
+    flash = weather.weather_flashing(w)
     if d.rain < 0.02 {
         if w.kind != weather.CLEAR { weather.weather_set(w, weather.CLEAR, 0.0) }
-    } else {
-        weather.weather_set(w, kind, d.rain)
+    } else if weather_changed(w, rain_kind(d), d.rain) || (d.rain == want && weather.weather_intensity(w) != d.rain) {
+        weather.weather_set(w, rain_kind(d), d.rain)
         weather.weather_set_wind(w, core.vec3(0.6, 0.0, 0.0 - 0.8), 6.0 + 8.0 * d.rain)
+    } else if !flash {
+        // the hour's sun (set afresh each frame) dimmed under the cloud
+        weather.weather_relight(w)
     }
     // thunder a moment after each flash
-    if weather.weather_flashing(w) && d.thunder_wait <= 0.0 { d.thunder_wait = 0.6 + rnd() * 1.4 }
+    if flash && d.thunder_wait <= 0.0 { d.thunder_wait = 0.6 + rnd() * 1.4 }
     if d.thunder_wait > 0.0 {
         d.thunder_wait = d.thunder_wait - delta
         if d.thunder_wait <= 0.0 { d.thunder = true }
@@ -386,6 +390,21 @@ showers(d: *Daytime, delta: float, eye: Vec3) {
 }
 
 raining(d: *Daytime) -> bool { return d.rain > 0.25 }
+
+// The rain's kind: a storm once a stormy shower comes down hard.
+rain_kind(d: *Daytime) -> int {
+    if d.storm && d.rain > 0.6 { return weather.STORM }
+    return weather.RAIN
+}
+
+// The weather is to be set again: another kind, or the rain eased in or
+// out by more than a twentieth (and, by showers, once it has settled). Set every frame, it would scatter its drops
+// afresh (so they never fell) and cut each flash short (so no thunder).
+weather_changed(w: *Weather, kind: int, rain: float) -> bool {
+    if weather.weather_kind(w) != kind { return true }
+    dr = weather.weather_intensity(w) - rain
+    return dr > 0.05 || dr < 0.0 - 0.05
+}
 
 // Rain at the start (AMBERWICK_WEATHER).
 start_weather(d: *Daytime, kind: string) {

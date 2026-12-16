@@ -168,7 +168,7 @@ drive(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
         }
         return
     }
-    if input.pressed(keys, "use") && !menu_open {
+    if demos.climbing_down(f.plan as *DemoPlan, f.time, delta, input.pressed(keys, "use") && !menu_open) {
         leave(f, e)
         return
     }
@@ -201,10 +201,8 @@ leave(f: *Farm, e: *Engine) {
     f.driving = null
     sc = f.scythe as *Scythe
     p = f.player as *Player
-    side = machines.world(m, core.vec3(0.0 - 2.4, 0.0, 0.0))
-    behaviour.object_set_position(p.body as *GameObject, core.vec3(side.x, land.ground_at(side.x, side.z) + 1.0, side.z))
-    fwd = machines.forward(m)
-    p.yaw = core.atan2_of(0.0 - fwd.x, 0.0 - fwd.z)
+    behaviour.object_set_position(p.body as *GameObject, machines.step_down(m))
+    p.yaw = machines.facing_out(m)
     avatar.show(f.avatar as *Avatar, f.third)
     viewmodel.viewmodel_set_visible(sc.vm as *ViewModel, !f.third)
     if f.tractor_use != null { usable.action_enabled(f.tractor_use, true) }
@@ -248,6 +246,8 @@ in_cab(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
     keys = engine.engine_input(e)
     sc = f.screens as *Screens
     drive(f, e, delta, menu_open)
+    // climbed down this frame: no cab to sit in (the next frame is on foot)
+    if f.driving == null { return }
     dm = f.driving as *Machine
     av = f.avatar as *Avatar
     seen = f.cam_mode != 1

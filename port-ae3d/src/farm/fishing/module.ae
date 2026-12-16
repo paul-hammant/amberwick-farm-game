@@ -105,6 +105,29 @@ pick_fish(f: *Fishing) {
     f.zone_at = 0.2 + rnd() * 0.6
 }
 
+// The marker `clock` seconds into reeling at `speed` bar lengths a second:
+// out along the bar and back, 0..1..0, over and over.
+marker_at(clock: float, speed: float) -> float {
+    t = clock * speed
+    whole = (t / 2.0) as int
+    phase = t - (whole as float) * 2.0
+    if phase > 1.0 { return 2.0 - phase }
+    return phase
+}
+
+// The marker at `m` is in the green.
+in_zone(f: *Fishing, m: float) -> bool {
+    d = m - f.zone_at
+    if d < 0.0 { d = 0.0 - d }
+    return d <= f.zone * 0.5
+}
+
+// A click on the next frame, `delta` on, would land the fish: what the
+// demo waits for.
+would_land(f: *Fishing, delta: float) -> bool {
+    return f.state == REELING && in_zone(f, marker_at(f.clock + delta, f.speed))
+}
+
 // A frame: `click` the left button went down this frame, `look` which way
 // the farmer looks (the cast goes that way), `raining` bites come sooner.
 // What was caught (rules' good), or -1.
@@ -173,18 +196,12 @@ step(f: *Fishing, delta: float, click: bool, look: Vec3, raining: bool, wk: ptr,
         return 0 - 1
     }
     // reeling: the marker slides to and fro
-    t = f.clock * f.speed
-    whole = (t / 2.0) as int
-    phase = t - (whole as float) * 2.0
-    f.marker = phase
-    if phase > 1.0 { f.marker = 2.0 - phase }
+    f.marker = marker_at(f.clock, f.speed)
     if click {
         core.model_set_position(b, 0.0, 0.0 - 50.0, 0.0)
         f.state = DONE
         f.clock = 0.0
-        d = f.marker - f.zone_at
-        if d < 0.0 { d = 0.0 - d }
-        if d <= f.zone * 0.5 {
+        if in_zone(f, f.marker) {
             rules.add_good(l, f.fish, 1)
             if f.fish == rules.KOI { l.koi = l.koi + 1 }
             f.words = "Caught a ${rules.good_name(f.fish)}!  +$${rules.dollars(rules.good_price(l, f.fish))}"

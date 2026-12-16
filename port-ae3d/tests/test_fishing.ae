@@ -1,0 +1,344 @@
+// Fishing from the jetty (farm.fishing), a frame at a time: cast, wait,
+// the bite, the strike, the marker sliding along the bar, and the fish
+// landed or lost. The bobber is a model on an engine that is never run;
+// there are no wakes (null), and the sack is a real ledger.
+
+import std.spec
+import std.string
+import ae3d.core
+import ae3d.engine
+import ae3d.core (Vec3)
+import farm.fishing
+import farm.fishing (Fishing)
+import farm.land
+import farm.rules
+import farm.rules (Ledger)
+
+const TICK = 0.02
+
+out() -> Vec3 { return core.vec3(0.0 - 0.6, 0.0, 0.8) }
+
+// A frame with no click; what was caught, or -1.
+idle(f: *Fishing, l: *Ledger) -> int { return fishing.step(f, TICK, false, out(), false, null, l) }
+click(f: *Fishing, l: *Ledger) -> int { return fishing.step(f, TICK, true, out(), false, null, l) }
+
+// Frames with no click until the state changes (at most `most` seconds).
+wait_out(f: *Fishing, l: *Ledger, most: float) {
+    s = f.state
+    t = 0.0
+    while f.state == s && t < most {
+        _n = idle(f, l)
+        t = t + TICK
+    }
+}
+
+// Cast and wait for the bite.
+to_bite(f: *Fishing, l: *Ledger) {
+    _c = click(f, l)
+    wait_out(f, l, 20.0)
+}
+
+// From the bite, struck: reeling.
+to_reeling(f: *Fishing, l: *Ledger) {
+    to_bite(f, l)
+    _s = click(f, l)
+}
+
+// Frames until a click on the next one lands the fish.
+until_green(f: *Fishing, l: *Ledger) {
+    t = 0.0
+    while !fishing.would_land(f, TICK) && t < 6.0 {
+        _n = idle(f, l)
+        t = t + TICK
+    }
+}
+
+// Frames until a click on the next one would miss the green.
+until_red(f: *Fishing, l: *Ledger) {
+    t = 0.0
+    while fishing.would_land(f, TICK) && t < 6.0 {
+        _n = idle(f, l)
+        t = t + TICK
+    }
+    while (f.marker < 0.03 || f.marker > 0.97) && t < 6.0 {
+        _n = idle(f, l)
+        t = t + TICK
+    }
+}
+
+ready(e: *Engine) -> *Fishing {
+    f = fishing.fishing(e)
+    fishing.start(f)
+    return f
+}
+
+casting(fw: @keep ptr, e: *Engine) {
+    spec.describe(fw, "casting") {
+        l = rules.ledger()
+        f = fishing.fishing(e)
+        spec.it("not taken up, a click does nothing") callback {
+            spec.assert_eq(click(f, l), 0 - 1)
+            spec.assert_eq(f.state, fishing.IDLE)
+        }
+        fishing.start(f)
+        spec.it("taken up, it says to click") callback {
+            spec.assert_eq(f.state, fishing.READY)
+            spec.assert_str_eq(f.words, "Click to cast")
+        }
+        _n = idle(f, l)
+        spec.it("ready, it waits for the click") callback { spec.assert_eq(f.state, fishing.READY) }
+        _c = click(f, l)
+        spec.it("a click casts: the bobber is out, waiting") callback {
+            spec.assert_eq(f.state, fishing.WAITING)
+            spec.assert_str_eq(f.words, "Wait for it...")
+        }
+        at = fishing.spot()
+        dx = f.bob_at.x - at.x
+        dz = f.bob_at.z - at.z
+        d = core.sqrt_of(dx * dx + dz * dz)
+        spec.it("seven to ten metres out from the jetty's end") callback {
+            spec.assert_true(d >= 7.0 - 0.01)
+            spec.assert_true(d <= 10.0 + 0.01)
+        }
+        spec.it("the way he looks") callback {
+            spec.assert_true(dx < 0.0)
+            spec.assert_true(dz > 0.0)
+            spec.assert_near(dx / d, 0.0 - 0.6, 0.01)
+        }
+        spec.it("floating on the water") callback { spec.assert_near(f.bob_at.y, land.WATER_Y + 0.02, 0.001) }
+        spec.it("the wait for a bite is two to eight seconds") callback {
+            spec.assert_true(f.wait >= 2.0)
+            spec.assert_true(f.wait <= 8.0)
+        }
+        g = ready(e)
+        _down = fishing.step(g, TICK, true, core.vec3(0.0, 0.0 - 1.0, 0.0), false, null, l)
+        spec.it("looking straight down, it goes out over the water anyway") callback {
+            gx = g.bob_at.x - at.x
+            gz = g.bob_at.z - at.z
+            spec.assert_true(gx * gx + gz * gz > 40.0)
+            spec.assert_true(gz > 0.0)
+        }
+    }
+}
+
+rain(fw: @keep ptr, e: *Engine) {
+    spec.describe(fw, "in rain") {
+        l = rules.ledger()
+        longest_dry = 0.0
+        longest_wet = 0.0
+        k = 0
+        while k < 40 {
+            f = ready(e)
+            _d = fishing.step(f, TICK, true, out(), false, null, l)
+            if f.wait > longest_dry { longest_dry = f.wait }
+            g = ready(e)
+            _w = fishing.step(g, TICK, true, out(), true, null, l)
+            if g.wait > longest_wet { longest_wet = g.wait }
+            k = k + 1
+        }
+        spec.it("a bite comes within 4.8 s, six tenths of the dry wait") callback { spec.assert_true(longest_wet <= 4.8 + 0.001) }
+        spec.it("when dry it can be longer") callback { spec.assert_true(longest_dry > 4.8) }
+    }
+}
+
+bite(fw: @keep ptr, e: *Engine) {
+    spec.describe(fw, "the bite") {
+        l = rules.ledger()
+        early = ready(e)
+        _c = click(early, l)
+        _n = idle(early, l)
+        _x = click(early, l)
+        spec.it("a click before it is too early, and the fish is gone") callback {
+            spec.assert_eq(early.state, fishing.DONE)
+            spec.assert_str_eq(early.words, "Too early - it swam off")
+        }
+        f = ready(e)
+        _c2 = click(f, l)
+        wait = f.wait
+        t = 0.0
+        while f.state == fishing.WAITING && t < 20.0 {
+            _n2 = idle(f, l)
+            t = t + TICK
+        }
+        spec.it("comes when the wait is up") callback {
+            spec.assert_eq(f.state, fishing.BITE)
+            spec.assert_near(t, wait, TICK * 1.5)
+            spec.assert_str_eq(f.words, "A bite! Click!")
+        }
+        left = 0.0
+        while f.state == fishing.BITE && left < 5.0 {
+            _n4 = idle(f, l)
+            left = left + TICK
+        }
+        spec.it("left for 0.8 s, it got away") callback {
+            spec.assert_eq(f.state, fishing.DONE)
+            spec.assert_near(left, 0.8, TICK * 1.5)
+            spec.assert_str_eq(f.words, "It got away")
+        }
+        g = ready(e)
+        to_bite(g, l)
+        held = 0.0
+        while held < 0.6 {
+            _n3 = idle(g, l)
+            held = held + TICK
+        }
+        _s = click(g, l)
+        spec.it("struck within 0.8 s, it is on the line") callback {
+            spec.assert_eq(g.state, fishing.REELING)
+            spec.assert_str_eq(g.words, "Stop it in the green")
+        }
+        spec.it("the green is its width, centred on its middle") callback {
+            spec.assert_true(fishing.in_zone(g, g.zone_at))
+            spec.assert_true(fishing.in_zone(g, g.zone_at + g.zone * 0.45))
+            spec.assert_false(fishing.in_zone(g, g.zone_at + g.zone * 0.55))
+            spec.assert_false(fishing.in_zone(g, g.zone_at - g.zone * 0.55))
+        }
+        spec.it("the green somewhere along the bar, away from its ends") callback {
+            spec.assert_true(g.zone_at >= 0.2)
+            spec.assert_true(g.zone_at <= 0.8)
+        }
+    }
+}
+
+marker(fw: @keep ptr) {
+    spec.describe(fw, "the marker") {
+        spec.it("starts at the bar's left end") callback { spec.assert_near(fishing.marker_at(0.0, 0.7), 0.0, 0.0001) }
+        spec.it("slides along at its speed") callback { spec.assert_near(fishing.marker_at(0.5, 0.7), 0.35, 0.0001) }
+        spec.it("reaches the right end") callback { spec.assert_near(fishing.marker_at(1.0, 1.0), 1.0, 0.0001) }
+        spec.it("and comes back") callback { spec.assert_near(fishing.marker_at(1.25, 1.0), 0.75, 0.0001) }
+        spec.it("over and over") callback { spec.assert_near(fishing.marker_at(2.25, 1.0), 0.25, 0.0001) }
+    }
+}
+
+landing(fw: @keep ptr, e: *Engine) {
+    spec.describe(fw, "reeling in") {
+        l = rules.ledger()
+        f = ready(e)
+        to_reeling(f, l)
+        fish = f.fish
+        until_green(f, l)
+        got = click(f, l)
+        spec.it("stopped in the green, the fish is landed") callback {
+            spec.assert_eq(got, fish)
+            spec.assert_eq(f.state, fishing.DONE)
+        }
+        spec.it("into the sack") callback { spec.assert_eq(rules.good_count(l, fish), 1) }
+        spec.it("and it says what, and what it is worth") callback {
+            spec.assert_true(string.contains(f.words, "Caught a ${rules.good_name(fish)}!"))
+            spec.assert_true(string.contains(f.words, "+$${rules.dollars(rules.good_price(l, fish))}"))
+        }
+        spec.it("then, after two seconds, it says to cast again") callback {
+            wait_out(f, l, 0.5)
+            spec.assert_false(f.words == "Click to cast")
+            t = 0.0
+            while t < 2.0 {
+                _n = idle(f, l)
+                t = t + TICK
+            }
+            spec.assert_str_eq(f.words, "Click to cast")
+        }
+        _again = click(f, l)
+        spec.it("and a click casts again") callback { spec.assert_eq(f.state, fishing.WAITING) }
+
+        m = ready(e)
+        to_reeling(m, l)
+        before = rules.good_count(l, m.fish)
+        until_red(m, l)
+        lost = click(m, l)
+        spec.it("stopped outside the green, it got away") callback {
+            spec.assert_eq(lost, 0 - 1)
+            spec.assert_str_eq(m.words, "It got away")
+            spec.assert_eq(rules.good_count(l, m.fish), before)
+        }
+
+        slow = ready(e)
+        to_reeling(slow, l)
+        t = 0.0
+        while slow.state == fishing.REELING && t < 20.0 {
+            _n = idle(slow, l)
+            t = t + TICK
+        }
+        spec.it("never stopped, after eight seconds it got away") callback {
+            spec.assert_str_eq(slow.words, "It got away")
+            spec.assert_near(t, 8.0, TICK * 1.5)
+        }
+    }
+}
+
+fish(fw: @keep ptr, e: *Engine) {
+    spec.describe(fw, "what bites") {
+        l = rules.ledger()
+        perch = 0
+        trout = 0
+        carp = 0
+        koi = 0
+        n = 0
+        koi_zone = 1.0
+        koi_speed = 0.0
+        perch_zone = 0.0
+        while n < 600 {
+            f = ready(e)
+            to_reeling(f, l)
+            if f.fish == rules.PERCH {
+                perch = perch + 1
+                perch_zone = f.zone
+            }
+            if f.fish == rules.TROUT { trout = trout + 1 }
+            if f.fish == rules.CARP { carp = carp + 1 }
+            if f.fish == rules.KOI {
+                koi = koi + 1
+                koi_zone = f.zone
+                koi_speed = f.speed
+                if koi == 1 {
+                    until_green(f, l)
+                    _k = click(f, l)
+                }
+            }
+            n = n + 1
+        }
+        spec.it("perch most often") callback {
+            spec.assert_true(perch > trout)
+            spec.assert_true(perch > carp)
+        }
+        spec.it("trout more often than carp") callback { spec.assert_true(trout > carp) }
+        spec.it("the golden koi rarely, but it does bite: about one in thirty") callback {
+            spec.assert_true(koi >= 6)
+            spec.assert_true(koi <= 40)
+            spec.assert_true(koi < carp)
+        }
+        spec.it("the koi's green is a sliver and its marker fast") callback {
+            spec.assert_near(koi_zone, 0.07, 0.0001)
+            spec.assert_near(koi_speed, 1.8, 0.0001)
+            spec.assert_true(perch_zone > koi_zone * 3.0)
+        }
+        spec.it("a landed koi is counted for the journal") callback { spec.assert_eq(l.koi, 1) }
+    }
+}
+
+putting_away(fw: @keep ptr, e: *Engine) {
+    spec.describe(fw, "putting the rod away") {
+        l = rules.ledger()
+        f = ready(e)
+        _c = click(f, l)
+        fishing.stop(f)
+        spec.it("ends the fishing") callback {
+            spec.assert_false(fishing.active(f))
+            spec.assert_eq(idle(f, l), 0 - 1)
+            spec.assert_eq(f.state, fishing.IDLE)
+        }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("fishing from the jetty (farm.fishing)")
+    e = engine.engine_new()
+    casting(fw, e)
+    rain(fw, e)
+    bite(fw, e)
+    marker(fw)
+    landing(fw, e)
+    fish(fw, e)
+    putting_away(fw, e)
+    return spec.run_summary(fw)
+}

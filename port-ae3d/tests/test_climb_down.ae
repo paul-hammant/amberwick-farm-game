@@ -1,0 +1,120 @@
+// Climbing down from a machine (farm.machines' step_down and facing_out,
+// which farm.driving's leave puts the farmer by; park, which it leaves the
+// machine in), and the demo that does it (farm.demos). The machines are
+// real, on an engine that is never run, with physics attached so their
+// bodies and wheels can be made.
+
+import std.spec
+import ae3d.core
+import ae3d.engine
+import ae3d.physics
+import ae3d.car
+import ae3d.vehicle
+import ae3d.vehicle (Vehicle)
+import ae3d.core (Vec3)
+import farm.machines
+import farm.machines (Machine)
+import farm.land
+import farm.demos
+
+extern sin(x: float) -> float
+extern cos(x: float) -> float
+
+const HALF_PI = 1.5707963
+
+// The way farm.player looks at `yaw`: 0 along -z, growing to the left.
+looking(yaw: float) -> Vec3 { return core.vec3(0.0 - sin(yaw), 0.0, 0.0 - cos(yaw)) }
+
+down(fw: @keep ptr, e: *Engine) {
+    spec.describe(fw, "where he steps down") {
+        m = machines.machine(e, machines.TRACTOR, core.vec3(10.0, 0.0, 10.0), 0.0)
+        at = machines.position(m)
+        s = machines.step_down(m)
+        spec.it("beside the cab, 2.4 m to the machine's left") callback {
+            spec.assert_near(s.x, at.x - 2.4, 0.01)
+            spec.assert_near(s.z, at.z, 0.01)
+        }
+        spec.it("standing on the ground there: his middle a metre up") callback { spec.assert_near(s.y, land.ground_at(s.x, s.z) + 1.0, 0.001) }
+        t = machines.machine(e, machines.TRACTOR, core.vec3(10.0, 0.0, 30.0), HALF_PI)
+        tf = machines.forward(t)
+        ts = machines.step_down(t)
+        tat = machines.position(t)
+        spec.it("turned, still on its left: across its way") callback {
+            ox = ts.x - tat.x
+            oz = ts.z - tat.z
+            spec.assert_near(core.sqrt_of(ox * ox + oz * oz), 2.4, 0.01)
+            spec.assert_near(ox * tf.x + oz * tf.z, 0.0, 0.01)
+            // left of the way it faces: forward x offset has +y
+            spec.assert_true(tf.z * ox - tf.x * oz > 0.0)
+        }
+        c = machines.machine(e, machines.COMBINE, core.vec3(0.0 - 30.0, 0.0, 40.0), 0.0 - 2.356)
+        cs = machines.step_down(c)
+        spec.it("off the combine too, on the ground") callback { spec.assert_near(cs.y, land.ground_at(cs.x, cs.z) + 1.0, 0.001) }
+    }
+}
+
+facing(fw: @keep ptr, e: *Engine) {
+    spec.describe(fw, "which way he faces") {
+        k = 0
+        while k < 4 {
+            yaw = 0.3 + (k as float) * 1.4
+            m = machines.machine(e, machines.TRACTOR, core.vec3(0.0 - 10.0 * (k as float), 0.0, 60.0), yaw)
+            f = machines.forward(m)
+            l = looking(machines.facing_out(m))
+            spec.it("the way the machine faces, turned ${k}") callback {
+                spec.assert_near(l.x, f.x, 0.001)
+                spec.assert_near(l.z, f.z, 0.001)
+            }
+            k = k + 1
+        }
+    }
+}
+
+parked(fw: @keep ptr, e: *Engine) {
+    spec.describe(fw, "the machine he leaves") {
+        m = machines.machine(e, machines.TRACTOR, core.vec3(40.0, 0.0, 0.0 - 20.0), 0.0)
+        v = car.vehicle_of(m.car as *Car)
+        vehicle.set_throttle(v, 1.0)
+        vehicle.set_steer(v, 0.5)
+        machines.park(m)
+        spec.it("parked: no throttle, no steer, the brake on") callback {
+            spec.assert_near(v.throttle, 0.0, 0.0001)
+            spec.assert_near(v.steer, 0.0, 0.0001)
+            spec.assert_near(v.brake, 1.0, 0.0001)
+        }
+    }
+}
+
+demo(fw: @keep ptr) {
+    spec.describe(fw, "demo 15") {
+        p = demos.plan(15)
+        spec.it("drives the tractor") callback {
+            spec.assert_true(p.tractor)
+            spec.assert_true(demos.using(p, 0.6, false))
+            spec.assert_true(demos.ahead(p, 0.0) > 0.0)
+        }
+        spec.it("and climbs down at four seconds, on that frame alone") callback {
+            spec.assert_false(demos.climbing_down(p, 3.99, 0.02, false))
+            spec.assert_true(demos.climbing_down(p, 4.01, 0.02, false))
+            spec.assert_false(demos.climbing_down(p, 4.05, 0.02, false))
+        }
+        spec.it("whatever the player presses") callback { spec.assert_false(demos.climbing_down(p, 5.0, 0.02, true)) }
+        spec.it("out of a demo, E climbs down") callback {
+            spec.assert_true(demos.climbing_down(demos.plan(0), 5.0, 0.02, true))
+            spec.assert_false(demos.climbing_down(demos.plan(0), 5.0, 0.02, false))
+        }
+        spec.it("demo 7 stays in the cab") callback { spec.assert_false(demos.climbing_down(demos.plan(7), 4.01, 0.02, false)) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("climbing down from a machine")
+    e = engine.engine_new()
+    physics.attach(e)
+    down(fw, e)
+    facing(fw, e)
+    parked(fw, e)
+    demo(fw)
+    return spec.run_summary(fw)
+}

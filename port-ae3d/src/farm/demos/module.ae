@@ -49,6 +49,7 @@ struct DemoPlan {
     tractor_at: Vec3
     combine: bool              // where the combine starts
     combine_at: Vec3
+    down_at: float             // climbs down from the machine at this
 }
 
 // The plan for demo `number` (0: none, and nothing is taken over).
@@ -109,6 +110,14 @@ plan(number: int) -> *DemoPlan {
             own_everything()
             buys_at(1.0, "crown")
         }
+        demo(15, "drives the tractor a little way and climbs down") {
+            own_everything()
+            tractor_at(0.0 - 28.0, 13.0)
+            stand(0.0 - 28.0, 1.7, 16.5, 0.0 - 28.0, 1.0, 13.0)
+            use_between(0.5, 0.7)
+            drive_ahead(0.6)
+            climb_down_at(4.0)
+        }
     }
 }
 
@@ -131,6 +140,7 @@ demos(number: int) -> *DemoPlan {
     p.buy_at = NEVER
     p.buys = ""
     p.hour = NEVER
+    p.down_at = NEVER
     return p
 }
 
@@ -233,6 +243,12 @@ tractor_at(_ctx: ptr, x: float, z: float) {
     p.tractor_at = core.vec3(x, 0.0, z)
 }
 
+climb_down_at(_ctx: ptr, at: float) {
+    if _ctx == null { return }
+    p = _ctx as *DemoPlan
+    p.down_at = at
+}
+
 combine_at(_ctx: ptr, x: float, z: float) {
     if _ctx == null { return }
     p = _ctx as *DemoPlan
@@ -298,13 +314,20 @@ ahead(p: *DemoPlan, player: float) -> float {
     return player
 }
 
+// E pressed in the cab to climb down: the demo's, once, or the player's.
+climbing_down(p: *DemoPlan, t: float, delta: float, player: bool) -> bool {
+    if p.down_at >= 0.0 { return t >= p.down_at && t - delta < p.down_at }
+    return player
+}
+
 unloading(p: *DemoPlan, t: float, player: bool) -> bool {
     return player || (p.unload_from >= 0.0 && t > p.unload_from)
 }
 
-// The rod: cast once ready, struck at the bite.
-fish_click(p: *DemoPlan, t: float, ready: bool, bite: bool, player: bool) -> bool {
-    if p.fishes { return (ready && t > p.cast_from) || bite }
+// The rod: cast once ready, struck at the bite, and reeled in with the
+// marker in the green (`landing`).
+fish_click(p: *DemoPlan, t: float, ready: bool, bite: bool, landing: bool, player: bool) -> bool {
+    if p.fishes { return (ready && t > p.cast_from) || bite || landing }
     return player
 }
 

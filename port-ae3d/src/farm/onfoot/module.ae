@@ -283,7 +283,7 @@ rod(f: *Farm, e: *Engine, delta: float, menu_open: bool) {
             fishing.stop(fi)
             if f.driving == null { viewmodel.viewmodel_set_visible((f.scythe as *Scythe).vm as *ViewModel, !f.photo) }
         } else {
-            click = demos.fish_click(f.plan as *DemoPlan, f.time, fi.state == fishing.READY, fi.state == fishing.BITE, input.pressed(keys, "swing") && !menu_open)
+            click = demos.fish_click(f.plan as *DemoPlan, f.time, fi.state == fishing.READY, fi.state == fishing.BITE, fishing.would_land(fi, delta), input.pressed(keys, "swing") && !menu_open)
             wk = null as ptr
             if f.scene != null { wk = (f.scene as *Scenery).wakes }
             got = fishing.step(fi, delta, click, p.look, daytime.raining(d), wk, l)
