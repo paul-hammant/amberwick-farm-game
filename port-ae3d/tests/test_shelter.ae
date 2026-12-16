@@ -1,0 +1,124 @@
+// No rain under a roof (farm.shelter): which points are under the farm's
+// roofs, and real rain (ae3d.weather) stepped round an eye in the tool shed
+// with the drops that come under a roof sent under the floor, as the
+// game's pose phase does. The engine is made and never run.
+
+import std.spec
+import ae3d.core
+import ae3d.engine
+import ae3d.weather
+import ae3d.core (Vec3)
+import ae3d.weather (Weather)
+import farm.land
+import farm.shelter
+import farm.shelter (Shelter)
+import farm.yard
+
+const TICK = 1.0 / 60.0
+
+// A point `up` metres over the ground at (x, z).
+at(x: float, up: float, z: float) -> Vec3 { return core.vec3(x, land.ground_at(x, z) + up, z) }
+
+drop(w: *Weather, i: int) -> Vec3 {
+    xyz = w.xyz as float[]
+    return core.vec3(xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2])
+}
+
+put(w: *Weather, i: int, p: Vec3) {
+    xyz = w.xyz as float[]
+    xyz[i * 3] = p.x
+    xyz[i * 3 + 1] = p.y
+    xyz[i * 3 + 2] = p.z
+}
+
+// How many drops are under a roof, and how many in the 6 m east of the
+// shed's open side, from the ground to the eaves.
+under_count(s: *Shelter, w: *Weather) -> int {
+    n = 0
+    i = 0
+    while i < w.count {
+        if shelter.under(s, drop(w, i)) { n = n + 1 }
+        i = i + 1
+    }
+    return n
+}
+
+east_count(w: *Weather) -> int {
+    n = 0
+    i = 0
+    while i < w.count {
+        p = drop(w, i)
+        g = land.ground_at(p.x, p.z)
+        if p.x > 0.0 - 23.0 && p.x < 0.0 - 17.0 && p.z > 3.0 && p.z < 9.0 && p.y > g && p.y < g + 2.7 { n = n + 1 }
+        i = i + 1
+    }
+    return n
+}
+
+where_under(fw: @keep ptr) {
+    spec.describe(fw, "under the farm's roofs") {
+        e = engine.engine_new()
+        w = weather.weather_new(e)
+        s = yard.roofs(null, w as ptr)
+        spec.it("four: the house, the barn, the shed and the stall") callback { spec.assert_eq(shelter.roof_count(s), 4) }
+        spec.it("inside the farmhouse") callback { spec.assert_true(shelter.under(s, at(0.0 - 18.0, 1.7, 0.0 - 12.0))) }
+        spec.it("inside the barn") callback { spec.assert_true(shelter.under(s, at(14.0, 1.7, 0.0 - 11.0))) }
+        spec.it("inside the tool shed") callback { spec.assert_true(shelter.under(s, at(0.0 - 27.0, 1.7, 6.0))) }
+        spec.it("under the stall's awning") callback { spec.assert_true(shelter.under(s, at(21.0, 1.7, 8.8))) }
+        spec.it("not out in the yard") callback { spec.assert_false(shelter.under(s, at(0.0, 1.7, 10.0))) }
+        spec.it("not out of the shed's open side") callback { spec.assert_false(shelter.under(s, at(0.0 - 22.0, 1.7, 6.0))) }
+        spec.it("not over the shed's ridge") callback { spec.assert_false(shelter.under(s, at(0.0 - 27.0, 3.9, 6.0))) }
+        spec.it("under its ridge, inside the roof") callback { spec.assert_true(shelter.under(s, at(0.0 - 27.0, 3.5, 6.0))) }
+        spec.it("but not that high at its eaves, over the slope") callback { spec.assert_false(shelter.under(s, at(0.0 - 27.0, 3.5, 8.9))) }
+        spec.it("under the eaves' overhang") callback { spec.assert_true(shelter.under(s, at(0.0 - 27.0, 1.7, 9.2))) }
+        spec.it("not past it") callback { spec.assert_false(shelter.under(s, at(0.0 - 27.0, 1.7, 9.7))) }
+        spec.it("not under the ground beneath") callback { spec.assert_false(shelter.under(s, at(0.0 - 27.0, 0.0 - 3.0, 6.0))) }
+    }
+}
+
+kept_dry(fw: @keep ptr) {
+    spec.describe(fw, "keeping the drops out") {
+        e = engine.engine_new()
+        w = weather.weather_new(e)
+        s = yard.roofs(null, w as ptr)
+        spec.it("nothing to do in clear weather") callback { spec.assert_eq(shelter.keep_dry(s), 0) }
+        // the eye in the shed, looking out of its open side
+        // the camera the running engine would make at start
+        e.camera = core.camera_new(1280, 720) as ptr
+        cam = engine.engine_camera(e)
+        core.camera_set_position(cam, at(0.0 - 27.0, 1.7, 6.0))
+        core.camera_look_at(cam, at(0.0 - 10.0, 1.7, 6.0))
+        weather.weather_set(w, weather.STORM, 1.0)
+        put(w, 0, at(0.0 - 27.0, 1.0, 6.0))
+        put(w, 1, at(0.0 - 20.0, 1.0, 6.0))
+        moved = shelter.keep_dry(s)
+        spec.it("a drop in the shed goes under its floor") callback {
+            spec.assert_true(drop(w, 0).y < land.ground_at(0.0 - 27.0, 6.0) - 2.0)
+        }
+        spec.it("one out of it is left falling") callback {
+            spec.assert_near(drop(w, 1).y, land.ground_at(0.0 - 20.0, 6.0) + 1.0, 0.0001)
+        }
+        spec.it("and the drops under the roofs are counted") callback { spec.assert_true(moved >= 1) }
+        stray = 0
+        came = 0
+        t = 0.0
+        while t < 3.0 {
+            weather.weather_step(w, TICK)
+            came = came + under_count(s, w)
+            _n = shelter.keep_dry(s)
+            stray = stray + under_count(s, w)
+            t = t + TICK
+        }
+        spec.it("the storm's step brings drops in under the roofs every frame") callback { spec.assert_true(came > 180) }
+        spec.it("three seconds of a storm: none left under a roof at any frame's end") callback { spec.assert_eq(stray, 0) }
+        spec.it("while it pours just outside the open side") callback { spec.assert_true(east_count(w) > 10) }
+    }
+}
+
+main() {
+    fw = spec.init()
+    println("no rain under a roof (farm.shelter)")
+    where_under(fw)
+    kept_dry(fw)
+    return spec.run_summary(fw)
+}

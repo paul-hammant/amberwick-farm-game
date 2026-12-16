@@ -1,0 +1,170 @@
+// farm.shelter: no rain under a roof.
+//
+// ae3d.weather's drops fill a box that rides with the eye and fall through
+// everything in it, so it rained inside the shed, the house and the barn.
+// The farm says where its roofs are; after every update of the frame (the
+// engine's pose phase, so after the weather has stepped its drops) a drop
+// that has come under one is sent down under the floor, where the ground
+// hides it until the weather's own wrap brings it back over the top. The
+// roofs are laid with a trailing block:
+//
+//   shelter.shelter(e, weather) {
+//       roof(-18.0, -12.0, 12.0, 9.0, 3.0, 1.75, 0.7)
+//       flat(21.0, 8.8, 4.4, 3.4, 2.35)
+//   }
+
+import std.list
+import ae3d.core
+import ae3d.engine
+import ae3d.weather
+import ae3d.weather (Weather)
+import farm.land
+
+exports (
+    Shelter, Roof, shelter, roof, flat, under, keep_dry, roof_count
+)
+
+// One roof: over x0..x1 and z - reach..z + reach, its underside `eaves`
+// up at `half` from its ridge (along x, at z), `rise` higher at the ridge;
+// a flat one has no rise. `floor` is the ground under it.
+struct Roof {
+    x0: float
+    x1: float
+    z: float
+    half: float
+    reach: float
+    eaves: float
+    rise: float
+    floor: float
+}
+
+struct Roofs {
+    list: ptr
+}
+
+struct Shelter {
+    roofs: ptr       // list of *Roof
+    weather: ptr     // *Weather
+    kept: int        // drops sent under the floor, all told
+    // round every roof: most drops are nowhere near one
+    x0: float
+    x1: float
+    z0: float
+    z1: float
+    top: float
+}
+
+roofs_new() -> ptr {
+    r = heap.new(Roofs)
+    r.list = list.new()
+    return r as ptr
+}
+
+add(_ctx: ptr, x0: float, x1: float, z: float, half: float, reach: float, eaves: float, rise: float, floor: float) {
+    r = heap.new(Roof)
+    r.x0 = x0
+    r.x1 = x1
+    r.z = z
+    r.half = half
+    r.reach = reach
+    r.eaves = eaves
+    r.rise = rise
+    r.floor = floor
+    list.add_raw((_ctx as *Roofs).list, r as ptr)
+}
+
+// A gable roof (farm.yard's gable): w by d at (x, z), its ridge along x,
+// its eaves h above the ground there, the ridge `rise` above them, the
+// slopes running `over` past the walls.
+roof(_ctx: ptr, x: float, z: float, w: float, d: float, h: float, rise: float, over: float) {
+    y0 = land.ground_at(x, z)
+    add(_ctx, x - w * 0.5 - 0.6, x + w * 0.5 + 0.6, z, d * 0.5, d * 0.5 + over, y0 + h, rise, y0)
+}
+
+// A flat roof, an awning: w by d at (x, z), its underside y above the ground.
+flat(_ctx: ptr, x: float, z: float, w: float, d: float, y: float) {
+    y0 = land.ground_at(x, z)
+    add(_ctx, x - w * 0.5, x + w * 0.5, z, d * 0.5, d * 0.5, y0 + y, 0.0, y0)
+}
+
+// The roofs the block laid, keeping the weather's drops out from under them
+// from the next frame on.
+builder shelter(e: *Engine, w: *Weather) with roofs_new -> *Shelter {
+    s = heap.new(Shelter)
+    s.weather = w as ptr
+    s.roofs = (_builder as *Roofs).list
+    s.x0 = 1.0e9
+    s.x1 = 0.0 - 1.0e9
+    s.z0 = 1.0e9
+    s.z1 = 0.0 - 1.0e9
+    s.top = 0.0 - 1.0e9
+    k = 0
+    while k < list.size(s.roofs) {
+        r = list.get_raw(s.roofs, k) as *Roof
+        if r.x0 < s.x0 { s.x0 = r.x0 }
+        if r.x1 > s.x1 { s.x1 = r.x1 }
+        if r.z - r.reach < s.z0 { s.z0 = r.z - r.reach }
+        if r.z + r.reach > s.z1 { s.z1 = r.z + r.reach }
+        if r.eaves + r.rise > s.top { s.top = r.eaves + r.rise }
+        k = k + 1
+    }
+    if e != null && w != null {
+        b = engine.behaviour_new("shelter", s as ptr)
+        b.pose = on_pose
+        engine.engine_add_behaviour(e, b)
+    }
+    return s
+}
+
+roof_count(s: *Shelter) -> int { return list.size(s.roofs) }
+
+// The roof's underside over z: the eaves at the walls, the ridge between.
+underside(r: *Roof, z: float) -> float {
+    if r.rise <= 0.0 { return r.eaves }
+    off = z - r.z
+    if off < 0.0 { off = 0.0 - off }
+    return r.eaves + r.rise * (1.0 - off / r.half)
+}
+
+// The roof over p, if p is under one, or null.
+roof_over(s: *Shelter, p: Vec3) -> *Roof {
+    if p.x < s.x0 || p.x > s.x1 || p.z < s.z0 || p.z > s.z1 || p.y > s.top { return null }
+    k = 0
+    while k < list.size(s.roofs) {
+        r = list.get_raw(s.roofs, k) as *Roof
+        if p.x > r.x0 && p.x < r.x1 && p.z > r.z - r.reach && p.z < r.z + r.reach && p.y < underside(r, p.z) && p.y > r.floor - 0.5 {
+            return r
+        }
+        k = k + 1
+    }
+    return null
+}
+
+under(s: *Shelter, p: Vec3) -> bool { return roof_over(s, p) != null }
+
+// Every drop under a roof sent three metres under its floor; how many.
+keep_dry(s: *Shelter) -> int {
+    w = s.weather as *Weather
+    if w == null || w.kind == weather.CLEAR || w.count == 0 || w.xyz == null { return 0 }
+    xyz = w.xyz as float[]
+    moved = 0
+    i = 0
+    while i < w.count {
+        r = roof_over(s, core.vec3(xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2]))
+        if r != null {
+            xyz[i * 3 + 1] = r.floor - 3.0
+            moved = moved + 1
+        }
+        i = i + 1
+    }
+    s.kept = s.kept + moved
+    return moved
+}
+
+on_pose(state: ptr, e: *Engine) {
+    s = state as *Shelter
+    if keep_dry(s) > 0 {
+        w = s.weather as *Weather
+        core.model_set_instance_positions(w.particles as *Model, w.xyz, w.count)
+    }
+}

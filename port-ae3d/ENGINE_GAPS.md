@@ -122,3 +122,19 @@ turn her head toward the farmer through the flock.
   (`creatures.part_angle`), with `core.model_set_instance_transform`.
 - **In ae3d:** a look target per flock or per creature (`look_at(x, y, z,
   most, rate)` for a NOD part), as Unity's and Godot's look-at constraints.
+
+## 10. The weather's drops fall through roofs
+
+ae3d.weather's particles fill a box that rides with the eye and fall
+through everything in it; nothing tells them where a roof is, so it rains
+inside a building with the player standing in it.
+
+- **Workaround:** `farm.shelter`: the farm lays its roofs (a gable or a flat
+  roof, in a trailing block) and, in a behaviour's pose phase (after the
+  weather's update, before the draw), sends any drop under one three
+  metres under its floor, re-uploading the positions. The weather's own
+  wrap brings it back over the top. About 100,000 drops against a bounding
+  box first, then four roofs.
+- **In ae3d:** shelters on the weather (`weather_shelter(w, min, max)` boxes,
+  or the drops stopping at what the sky's depth map says is overhead, as
+  rain occlusion maps do in Unreal and Frostbite).

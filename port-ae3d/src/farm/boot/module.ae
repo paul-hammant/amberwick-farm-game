@@ -143,6 +143,7 @@ farm(f: *Farm, e: *Engine) -> *Boot {
 
             f.day = daytime.daytime(e, f.hour, os.getenv("AMBERWICK_HOUR") != null || (f.plan as *DemoPlan).hour >= 0.0) as ptr
             daytime.start_weather(f.day as *Daytime, debug.weather())
+            _roofs = yard.roofs(e, (f.day as *Daytime).sky)
             f.earned_at_dawn = l.earned
             p = day_palette()
             skypalette.palette_apply(p, e, f.hour)

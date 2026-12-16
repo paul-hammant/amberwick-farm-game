@@ -274,7 +274,14 @@ Debug start: `AMBERWICK_ALL=1` (everything unlocked, lots of money),
 - Debug: `AMBERWICK_WEATHER=rain`, `storm`, `rainbow`; `AMBERWICK_DEMO=9`
   goes to bed (stand in front of it).
 - Shots: shots/w-night, w-fireflies, w-rain (a storm), w-rainbow, w-morning,
-  w-storm-falling, w-shower (a plain shower, a lighter grey).
+  w-storm-falling, w-shower (a plain shower, a lighter grey), w-shed-dry and
+  w-barn-dry (a storm seen from under the roofs).
+- No rain under a roof (`farm.shelter`, 2026-12-16): the engine's drops fell
+  through every roof, so it rained in the shed, the house and the barn.
+  farm.yard lays its four roofs (the house, the barn, the shed, the stall's
+  awning) in a trailing block; in the engine's pose phase, after the weather
+  has stepped, a drop under one goes under the floor until the weather's
+  wrap brings it back over the top (ENGINE_GAPS.md #10).
 
 ## Phase 9: the rest (done)
 
@@ -502,6 +509,7 @@ and optional messages (AETHER_GAPS.md #1, #2); the suites use those now.
 | test_fishing (35) | farm.fishing, headless | the cast (how far, which way, on the water), rain's sooner bites, too early, the bite's 0.8 s, the green's width, the marker there and back, landed into the sack and said, missed, the 8 s reel, perch over trout over carp, the koi about one in thirty and counted, the rod put away |
 | test_crows (29) | farm.life's crows on real fields, headless | only to an owned field with a crop (not one for sale, not pumpkins), into its middle half, down within 8 m, eating at once and every 0.6 s, three clumps a bite, only under them, to regrowing stubble and no grain; off at the farmer within 10 m, a machine within 16 m, of their own accord after 90 s; the Scarecrow at 60 m; gone at 250 m or 30 s, back in 150-270 s |
 | test_showers (32) | farm.daytime over ae3d.weather, headless | when a shower comes and how long, eased in and out, a plain shower at 0.75, the sun dimmed, the drops falling, a rainbow after one by day (not while it rains, not at night, gone after 100 s), the storm over 0.6, flashes of three frames, thunder after each within 0.6-2 s, AMBERWICK_WEATHER; under the game's palette the storm's grey sky, dark short haze, full cloud and dimmed sun win over the hour's, and the hour's sky comes back after |
+| test_shelter (20) | farm.shelter over ae3d.weather, headless | which points are under the farm's roofs (inside each, out of the shed's open side, over and under the ridge, under the eaves' overhang and past it, under the ground); three seconds of a storm round an eye in the shed: drops come in under the roofs every frame and none is left there, while it pours just outside |
 | test_climb_down (14) | farm.machines + farm.demos, headless with physics | where he steps down (the machine's left, on the ground, turned or not, off the combine), facing the machine's way, the machine parked; demo 15 climbs down once, at 4 s |
 | test_uses (26) | farm.uses over ae3d.usable, headless | the trailer, stall, bed, jetty and bell: reach from where, tap or hold (bed 0.6 s, bell 1 s, once per press), the bell and rod only once bought and the rod not while fishing, which use it was, the bed's hours |
 
