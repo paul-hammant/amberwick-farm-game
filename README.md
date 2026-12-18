@@ -1,6 +1,8 @@
 # Amberwick Farm, ported to Aether and ae3d
 
-This fork is a port of Code Bear's three.js farm game to [ae3d](https://github.com/aether-lang-dev/ae3d), a 3D engine written in [Aether](https://github.com/aether-lang-dev/aether). The port is a native program in [`port-ae3d/`](port-ae3d/). The original browser game is still here, untouched, in `src/`, and its README is kept [below](#the-original-readme).
+Amberwick Farm was built entirely by the **Qwen 4 (35B-A3B)** model for the [Code Bear](https://www.youtube.com/@thecodebear) channel: a Qwen orchestrator and a team of Qwen agents, over 21 rounds, from one prompt ([`PROMPT.md`](PROMPT.md)), with no stronger model helping. Code Bear's account of how is kept in full [below](#the-original-readme).
+
+This fork ports that three.js game to [ae3d](https://github.com/aether-lang-dev/ae3d), a 3D engine written in [Aether](https://github.com/aether-lang-dev/aether). The port is a native program in [`port-ae3d/`](port-ae3d/). The original browser game is still here, untouched, in `src/`, and its README is kept [below](#the-original-readme).
 
 ![The farm at golden hour, Vulkan](port-ae3d/shots/f-golden-vk.png)
 
@@ -43,15 +45,18 @@ How to read those numbers:
 - **Not in the port:** it does not run in a browser. The barn's chimney smoke is left out (the barn has no chimney).
 - **Still to do:** a hands-on pass over the feel of the swing, the driving and the fishing, and timing the game's pacing by hand.
 
-### Where to read first
+### The builder style
 
-The port leans on Aether's trailing-block builders, so several modules read as a description of the thing they make. The clearest:
+The port was written to Aether's [closures and builder DSL](https://github.com/aether-lang-dev/aether/blob/main/docs/closures-and-builder-dsl.md) ideal: where code describes a thing, the call site should read like a description of it, with bare setters in a trailing block and no constructor noise or threaded parameters. How well it got there:
 
-- [`farm/demos`](port-ae3d/src/farm/demos/module.ae): the fifteen scripted demos as one table. `demo(7, "climbs into the tractor and drives it through the hens") { ... }` is both the demo and its documentation.
-- [`farm/boot`](port-ae3d/src/farm/boot/module.ae): the farm built a stage a frame behind the loading screen, as a list of `stage("...") { }` blocks, and the day's sky as `key(16.0) { sun(...) fog(...) look(...) }` blocks.
-- [`farm/uses`](port-ae3d/src/farm/uses/module.ae): the trailer, stall, bed, jetty and bell, each an `action(...) { action_reach(5.5) action_hold(0.6) }`.
-- [`farm/yard`](port-ae3d/src/farm/yard/module.ae): the farmhouse, barn and shed as `vox.model(e, "Barn") { box(...) }`, and the roofs that keep the rain out as `shelter(e, sky) { roof(...) flat(...) }`.
-- [`farm/game`](port-ae3d/src/farm/game/module.ae): what the HUD offers this frame, said where it is decided: `game.offer(f) { keycap("E") action("Pick the pumpkin") worth("+$9") }`.
+- **Best example: the demos.** [`farm/demos`](port-ae3d/src/farm/demos/module.ae#L57) holds all fifteen scripted demos as one table: `demo(7, "climbs into the tractor and drives it through the hens") { own_everything() tractor_at(...) stand(...) use_between(0.5, 0.7) drive_ahead(1.0) }`. The table is the demos and their documentation at once, and `AMBERWICK_DEMO=n` prints the chosen one's words.
+- **Also met:**
+  - [`farm/boot`](port-ae3d/src/farm/boot/module.ae): the farm built a stage a frame behind the loading screen, as a list of `stage("...") { }` blocks, and the day's sky as `key(16.0) { sun(...) fog(...) look(...) }` blocks.
+  - [`farm/uses`](port-ae3d/src/farm/uses/module.ae): the trailer, stall, bed, jetty and bell, each an `action(...) { action_reach(5.5) action_hold(0.6) }`.
+  - [`farm/yard`](port-ae3d/src/farm/yard/module.ae): the farmhouse, barn and shed as `vox.model(e, "Barn") { box(...) }`, and the roofs that keep the rain out as `shelter(e, sky) { roof(...) flat(...) }`.
+  - [`farm/game`](port-ae3d/src/farm/game/module.ae): what the HUD offers this frame, said where it is decided: `game.offer(f) { keycap("E") action("Pick the pumpkin") worth("+$9") }`.
+- **Not used, on purpose:** the rules (prices, the sack, skills, orders) and the frame's logic are plain functions over plain values, so the suites can drive them with no engine.
+- **Short of the ideal:** the voxel buildings are long runs of `box(...)` calls with bare numbers, where named parts would read better; and twice a builder's verb was hidden by a function of the same name in the calling module (yard's `gable` over shelter's, a test's `sun` over the palette's), so two verbs were renamed.
 
 What the port needed from the engine and the language and did not get is written up in [`ENGINE_GAPS.md`](port-ae3d/ENGINE_GAPS.md) (ten items, each worked around) and [`AETHER_GAPS.md`](port-ae3d/AETHER_GAPS.md) (two, both fixed in Aether v0.989.0). The phase-by-phase record is [`PROGRESS.md`](port-ae3d/PROGRESS.md).
 
