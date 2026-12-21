@@ -89,6 +89,9 @@ ae3d builds on it.
 - **In aephysics:** keep one. The second looks like the intended one (the
   comment above `link_dofs` says a floating root's 6 come first), but
   callers at lines 1519, 1977, 2194 and 2225 have been running the first.
+- **Resolved (2026-12-21):** the aephysics ae3d 940dca81 pins (73bc59bf)
+  defines it once; the copy and its `[patch]` are gone, and aephysics is
+  read from `ext/ae3d/deps/aephysics` as it stands.
 
 ## 8. OpenGL does not see instancing turned on after a model is added
 

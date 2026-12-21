@@ -1,6 +1,6 @@
 # Amberwick Farm, ported to ae3d. ae3d is the submodule under ext/ae3d,
-# pinned to 940dca81 (was 50256be3); aephysics is its own submodule, built from a copy made
-# by aether.sh (see there).
+# pinned to 940dca81 (was 50256be3); aephysics is ae3d's own submodule,
+# ext/ae3d/deps/aephysics.
 [package]
 name = "amberwick"
 description = "Amberwick Farm on ae3d"
@@ -11,7 +11,7 @@ description = "Amberwick Farm on ae3d"
 
 [patch]
 "github.com/aether-lang-dev/ae3d" = "ext/ae3d"
-"github.com/aether-lang-dev/aephysics" = "build/deps/aephysics"
+"github.com/aether-lang-dev/aephysics" = "ext/ae3d/deps/aephysics"
 
 [build]
 cflags = "-ffp-contract=off"
