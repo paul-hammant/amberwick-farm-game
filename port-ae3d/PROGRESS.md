@@ -638,3 +638,12 @@ sound through a speaker (build/sounds/*.wav has the newest voices), and
 timing the pacing by hand. On the engine's side, ENGINE_GAPS.md #7-#9 (the
 pin's aephysics, OpenGL and late instancing, a creature's head) are worked
 around here.
+
+## Re-pin (2026-12-21)
+Last verified on Aether 0.1010.0, ae3d 940dca81 (with its aephysics 73bc59bf),
+RexxAE c444e0d: `run_tests.sh` 523 cases passing across all suites, `build.sh`
+and `build-script.sh` build. Aether now refuses `as *T` for a type not imported
+into the module; `driving`, `saves`, `livestock` and `onfoot` gained their
+`import farm.scythe (Scythe)`, `farm.daytime (Daytime)`, `farm.scenery (Scenery)`.
+The Rexx programs (`run_script_tests.sh`) were not run: they start the game,
+which creates a window even when hidden.

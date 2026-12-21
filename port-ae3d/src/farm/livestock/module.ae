@@ -6,6 +6,7 @@
 import ae3d.core
 import farm.game
 import farm.game (Farm)
+import farm.scenery (Scenery)
 import farm.rules
 import farm.player
 import farm.sound

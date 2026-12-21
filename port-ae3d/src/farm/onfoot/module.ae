@@ -25,6 +25,7 @@ import farm.player
 import farm.uses
 import farm.uses (Uses)
 import farm.scythe
+import farm.scenery (Scenery)
 import farm.harvest
 import farm.sound
 import farm.gamehud

@@ -1,5 +1,5 @@
 # Amberwick Farm, ported to ae3d. ae3d is the submodule under ext/ae3d,
-# pinned to 50256be3; aephysics is its own submodule, built from a copy made
+# pinned to 940dca81 (was 50256be3); aephysics is its own submodule, built from a copy made
 # by aether.sh (see there).
 [package]
 name = "amberwick"

@@ -28,6 +28,7 @@ import farm.player
 import farm.player (Player)
 import farm.life
 import farm.avatar
+import farm.scythe (Scythe)
 import farm.avatar (Avatar)
 import ae3d.car
 import ae3d.car (Car)
