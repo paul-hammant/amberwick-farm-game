@@ -640,7 +640,9 @@ pin's aephysics, OpenGL and late instancing, a creature's head) are worked
 around here.
 
 ## Re-pin (2026-12-21)
-Last verified on Aether 0.1020.0 (2026-12-23, tracking-only, no source change;
+Last verified on Aether 0.1023.0 (2026-12-24, tracking-only, no source change;
+`run_tests.sh` passes, both builds succeed, the Rexx programs not run).
+Before that, on Aether 0.1020.0 (2026-12-23, tracking-only, no source change;
 `run_tests.sh` passes, both builds succeed, the Rexx programs not run).
 Before that, on Aether 0.1010.0, ae3d 940dca81 (with its aephysics 73bc59bf),
 RexxAE c444e0d: `run_tests.sh` 523 cases passing across all suites, `build.sh`

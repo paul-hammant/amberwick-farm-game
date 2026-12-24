@@ -62,7 +62,7 @@ What the port needed from the engine and the language and did not get is written
 
 ## Build and run the port
 
-You need Aether v0.989.0 or later on your `PATH` (last verified on v0.1020.0, ae3d 940dca81, RexxAE c444e0d), and on macOS:
+You need Aether v0.989.0 or later on your `PATH` (last verified on v0.1023.0, ae3d 940dca81, RexxAE c444e0d), and on macOS:
 
 ```bash
 brew install glfw molten-vk vulkan-loader
